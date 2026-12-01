@@ -585,7 +585,7 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
 | 宿主 + socket + 插件加载冒烟 | ✅ | 未来「IPC 冒烟」用例（需要宿主进程） |
 | GUI 面板开关 | ✅ | 本次实现 |
 | 语音输入、剪贴板、ASR | ✅（各自环境） | 未来用例 |
-| Cubism 离屏渲染 | ⚠️ 需测试二进制 | 未来由 `build` 额外产出测试用 example/测试二进制，或保留源码级检查 |
+| Ayagami Vulkan 离屏渲染 | ❌ 需要源码与 Vulkan 驱动 | 镜像离线验收期间用 lavapipe 和 crate 内合成 fixture 运行 `live2d-renderer` 离屏集成测试 |
 | `cargo fmt`、Clippy、Rust 单测、Python 工具测试 | ❌ 需要源码与编译器 | 保留在 `build` 作业，或未来单独「静态检查」作业 |
 
 因此本次改造完成后，**CI 对源码级静态检查与单测暂时没有门禁**，这是明确接受的临时状态。迁移顺序建议：先补「CLI 契约」「IPC 冒烟」两个纯安装后用例，再决定静态检查是否回到 `build` 的一个前置步骤。

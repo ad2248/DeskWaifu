@@ -9,16 +9,13 @@ target/debug/layer-shell-probe --help
 
 ## 显示真实 Live2D 模型
 
-参照 [Cubism 构建说明](<../cubism-bridge/README.md>) 设置 SDK 和 GLEW 的路径。在支持 layer-shell 的 Wayland 会话中运行以下命令。
+在支持 layer-shell 的 Wayland 会话中，将 `MODEL` 设为 `.model3.json` 的路径后运行。运行时需要 [Vulkan 驱动](<../live2d-renderer/README.md>)。
 
 ```sh
-cargo run --locked -p layer-shell-probe --features native -- \
-  --model "$CUBISM_SDK_DIR/Samples/Resources/Haru/Haru.model3.json" --motion Idle:1
+cargo run --locked -p layer-shell-probe --features native -- --model "$MODEL"
 ```
 
-探针以 640×480 离屏渲染，通过 CPU 回读缩放到 `wl_shm` 缓冲，并从同一帧的 alpha 得到逻辑输入区域。省略 `--motion` 时显示初始帧。
-
-This content uses sample data owned and copyrighted by Live2D Inc.
+探针使用 Ayagami 以 640×480 离屏渲染，通过 CPU 回读缩放到 `wl_shm` 缓冲，并从同一帧的 alpha 得到逻辑输入区域。可用 `--motion GROUP:INDEX` 播放动作，索引从 0 开始。
 
 ## 验证透明、穿透和隐藏
 

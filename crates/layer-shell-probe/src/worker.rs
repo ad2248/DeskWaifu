@@ -107,8 +107,8 @@ pub struct GpuDevice {
     pub pci: Option<String>,
 }
 
-impl From<cubism_bridge::RenderDevice> for GpuDevice {
-    fn from(device: cubism_bridge::RenderDevice) -> Self {
+impl From<live2d_renderer::RenderDevice> for GpuDevice {
+    fn from(device: live2d_renderer::RenderDevice) -> Self {
         Self {
             render_node: device.render_node,
             pci: device.pci,

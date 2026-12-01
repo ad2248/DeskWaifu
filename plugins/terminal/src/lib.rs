@@ -773,7 +773,7 @@ impl Plugin for TerminalPlugin {
                     .into(),
                 "terminal skin                Cycle to the next model skin.".into(),
                 "terminal save-transform      Retry saving a wheel transform.".into(),
-                "terminal gpu [auto|RENDER_NODE|PCI] Set the EGL device for the next host start."
+                "terminal gpu [auto|RENDER_NODE|PCI] Set the Vulkan adapter for the next host start."
                     .into(),
                 "terminal focused-output      Move to the currently focused output.".into(),
                 "terminal outputs             List outputs in the status snapshot.".into(),

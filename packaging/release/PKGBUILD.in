@@ -19,7 +19,7 @@ sha256sums=('@SOURCE_SHA@')
 
 build() {
   cd "$srcdir/deskwaifu" || return
-  CARGO_NET_OFFLINE=true cargo build --workspace --locked --release --target-dir "$srcdir/deskwaifu/target"
+  CARGO_NET_OFFLINE=true cargo build --workspace @CARGO_LOCK_FLAG@ --release --target-dir "$srcdir/deskwaifu/target"
 }
 
 package() {

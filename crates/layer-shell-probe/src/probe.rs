@@ -455,7 +455,7 @@ pub fn run() -> Result<()> {
         .map_err(|error| format!("Wayland connection unavailable: {error}"))?;
     #[cfg(feature = "native")]
     if let Some(path) = options.model.as_deref() {
-        let runtime = cubism_bridge::Runtime::new(MODEL_SIZE.0, MODEL_SIZE.1)?;
+        let runtime = live2d_renderer::Runtime::new(MODEL_SIZE.0, MODEL_SIZE.1)?;
         let mut model = runtime.load(path)?;
         if let Some((group, index)) = &options.motion {
             model.play_motion(group, *index)?;
@@ -474,15 +474,15 @@ pub fn run() -> Result<()> {
 
 #[cfg(feature = "native")]
 fn native_frame<'a>(
-    runtime: &'a cubism_bridge::Runtime,
-    mut model: Option<cubism_bridge::Model<'a>>,
+    runtime: &'a live2d_renderer::Runtime,
+    mut model: Option<live2d_renderer::Model<'a>>,
     animated: bool,
     expression_timeout: Option<f32>,
 ) -> ModelFrame<'a> {
     let mut external_look = None;
     ModelFrame {
         size: MODEL_SIZE,
-        pixels: vec![0; cubism_bridge::rgba_len(MODEL_SIZE.0, MODEL_SIZE.1).unwrap()],
+        pixels: vec![0; live2d_renderer::rgba_len(MODEL_SIZE.0, MODEL_SIZE.1).unwrap()],
         render: Box::new(move |action, pixels| {
             match action {
                 SceneAction::Load(path, motions, expressions) => {
@@ -570,7 +570,7 @@ fn retain_active_expressions<E>(
 pub(crate) fn run_managed(control: &mut Control) -> Result<()> {
     let conn = Connection::connect_to_env()
         .map_err(|error| format!("Wayland connection unavailable: {error}"))?;
-    use cubism_bridge::{DeviceSelector, Runtime};
+    use live2d_renderer::{DeviceSelector, Runtime};
     let devices = Runtime::devices().unwrap_or_default();
     control.update(|status| status.gpu_devices = devices.into_iter().map(Into::into).collect());
     let runtime = match control.requested_gpu.as_str() {
@@ -582,7 +582,7 @@ pub(crate) fn run_managed(control: &mut Control) -> Result<()> {
         ),
         pci => Runtime::new_on_device(MODEL_SIZE.0, MODEL_SIZE.1, DeviceSelector::Pci(pci)),
     }
-    .map_err(|error| format!("EGL GPU {}: {error}", control.requested_gpu))?;
+    .map_err(|error| format!("Vulkan GPU {}: {error:#}", control.requested_gpu))?;
     control.update(|status| status.active_gpu = runtime.active_device().map(Into::into));
     run_session(
         conn,
@@ -2484,20 +2484,18 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires a local Cubism 5-r.5 SDK and an EGL driver"]
-    fn scene_observes_native_expression_toggle_expiry_after_render() {
-        // 用 Haru 同时开启限时与常驻表情，确认渲染推进后仅移除已到期项。
-        let sdk = std::env::var_os("CUBISM_SDK_DIR").expect("set CUBISM_SDK_DIR");
-        let model = Path::new(&sdk).join("Samples/Resources/Haru/Haru.model3.json");
-        let runtime = cubism_bridge::Runtime::new(MODEL_SIZE.0, MODEL_SIZE.1).unwrap();
+    fn scene_observes_expression_toggle_expiry_after_render() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../live2d-renderer/tests/fixture/fixture.model3.json");
+        let runtime = live2d_renderer::Runtime::new(MODEL_SIZE.0, MODEL_SIZE.1).unwrap();
         let mut frame = native_frame(&runtime, None, false, Some(0.1));
         (frame.render)(
             SceneAction::Load(model, &mut Vec::new(), &mut Vec::new()),
             &mut frame.pixels,
         )
         .unwrap();
-        let timed = PathBuf::from("expressions/F01.exp3.json");
-        let persistent = PathBuf::from("expressions/F02.exp3.json");
+        let timed = PathBuf::from("expressions/smile.exp3.json");
+        let persistent = PathBuf::from("expressions/frown.exp3.json");
         for (file, deactivate_after) in [(&timed, Some(0.05)), (&persistent, None)] {
             let mut active = false;
             (frame.render)(

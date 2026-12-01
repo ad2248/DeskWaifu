@@ -1,0 +1,12 @@
+{
+  "Type": "Live2D Expression",
+  "FadeInTime": 0.0,
+  "FadeOutTime": 0.0,
+  "Parameters": [
+    {
+      "Id": "ParamAngleX",
+      "Value": -18.0,
+      "Blend": "Add"
+    }
+  ]
+}

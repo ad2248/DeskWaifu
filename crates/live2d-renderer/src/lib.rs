@@ -1,16 +1,27 @@
-//! Rust interface to the opt-in Cubism/EGL offscreen renderer.
+//! Linux Live2D rendering with Ayagami and a Vulkan offscreen target.
 
-#[cfg(feature = "native")]
+#![cfg(target_os = "linux")]
+
+mod animation;
 #[allow(unsafe_code)]
-mod native;
+mod device;
+mod render;
 
-#[cfg(feature = "native")]
-pub use native::{DeviceSelector, Error, Model, RenderDevice, Runtime, TapHit};
+pub use anyhow::Error;
+pub use device::{DeviceSelector, RenderDevice};
+pub use render::{Model, Runtime};
 
-const MAX_DIMENSION: u32 = 8192;
+/// The hit result of a model tap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TapHit {
+    Miss,
+    Head,
+    Body,
+}
 
-/// Length in bytes of a tightly packed RGBA8 frame with supported dimensions.
+/// Length in bytes of a tightly packed RGBA8 frame with dimensions in `1..=8192`.
 pub fn rgba_len(width: u32, height: u32) -> Option<usize> {
+    const MAX_DIMENSION: u32 = 8192;
     if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
         return None;
     }

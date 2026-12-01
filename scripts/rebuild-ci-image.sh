@@ -31,25 +31,19 @@ podman run --rm --network none -v "$SOURCE_DIR:/source:ro" "$image" bash -ceu '
     wl-copy --version
     wl-paste --version
     command -v fakeroot runuser useradd
-    cmake --version
     export CARGO_TARGET_DIR=$(mktemp -d)
     cd /source
     cargo build --workspace --frozen
     test -x "$CARGO_TARGET_DIR/debug/deskwaifu-terminal-panel"
     terminal_plugin="$CARGO_TARGET_DIR/debug/libdeskwaifu_terminal.so"
     test -f "$terminal_plugin"
-    # Verify the default plugin links both the native renderer and KWin sd-bus bridge.
+    # Verify the direct sd-bus link. The offscreen test exercises the Vulkan loader at runtime.
     terminal_libraries=$(LC_ALL=C readelf -d "$terminal_plugin")
-    grep -E "\(NEEDED\).*\[libEGL\.so\.1\]" <<< "$terminal_libraries"
     grep -E "\(NEEDED\).*\[libsystemd\.so\.0\]" <<< "$terminal_libraries"
-    env -u DISPLAY -u WAYLAND_DISPLAY -u CUBISM_TEST_PCI -u CUBISM_TEST_SECOND_PCI \
-        LIBGL_ALWAYS_SOFTWARE=1 cargo test --frozen -p cubism-bridge --features native --test offscreen
-    for model in Haru Hiyori Mao; do
-        env -u DISPLAY -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 \
-            cargo run --frozen -p cubism-bridge --features native --example offscreen -- \
-            "$CUBISM_SDK_DIR/Samples/Resources/$model/$model.model3.json" "$CARGO_TARGET_DIR/$model.png"
-        test -s "$CARGO_TARGET_DIR/$model.png"
-    done
+    lvp_icd=/usr/share/vulkan/icd.d/lvp_icd.json
+    test -r "$lvp_icd"
+    env -u DISPLAY -u WAYLAND_DISPLAY VK_DRIVER_FILES="$lvp_icd" \
+        XDG_RUNTIME_DIR="$(mktemp -d)" cargo test --frozen -p live2d-renderer --test offscreen
     bash scripts/with-headless-plasma.sh true
     unset CARGO_TARGET_DIR
     scratch=$(mktemp -d)

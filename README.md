@@ -7,7 +7,7 @@ DeskWaifu 是面向 Linux Wayland 的桌宠应用。Rust workspace 提供宿主�
 | 目录 | 职责 |
 | --- | --- |
 | [apps](<apps/>) | 宿主、IPC 客户端和 GPUI 控制面板 |
-| [crates](<crates/>) | 插件 SDK、运行时、平台服务、Cubism 和 Wayland 适配 |
+| [crates](<crates/>) | 插件 SDK、运行时、平台服务、Ayagami 渲染和 Wayland 适配 |
 | [plugins](<plugins/>) | `terminal`、`voice-input` 和 `test-plugin` |
 
 宿主通过 runtime 加载独立的 `.so`，不直接依赖具体业务插件。控制面板和 CLI 通过 Unix socket 调用宿主，插件进程内通信使用 SDK 的类型化发布订阅。详见[程序架构](<关键设计/程序架构.md>)和[文档索引](<docs/README.md>)。
@@ -35,7 +35,7 @@ DeskWaifu 是面向 Linux Wayland 的桌宠应用。Rust workspace 提供宿主�
 
 直接运行 `deskwaifu` 启动常驻主程序（当前 IPC 仅支持 Unix 系统）；在另一个终端运行独立程序 `deskwaifucli test` 调用测试插件，`deskwaifucli help` 查看所有已注册子命令。主程序完全不接受任何参数，包括 `--help`；CLI 的 `--help` 无需启动主程序。
 
-从仓库根目录直接用 Cargo 构建宿主、CLI、三种插件和 GPUI 控制面板。完整构建需要近期 Rust、PipeWire/Clang、Cubism SDK/GLEW、CMake、OpenGL/EGL、libsystemd 和面板开发库。先按 [Cubism 构建说明](<crates/cubism-bridge/README.md#L3>) 设置 `CUBISM_SDK_DIR` 和 `CUBISM_GLEW_DIR`。
+从仓库根目录直接用 Cargo 构建宿主、CLI、三种插件和 GPUI 控制面板。完整构建需要 Rust 1.97 或更新版本、PipeWire/Clang、Wayland、GPUI 面板开发库和 Vulkan loader/驱动。`terminal` 使用 Ayagami 与 wgpu 进行离屏 Vulkan 渲染；运行时模型文件由用户提供。
 
 ```sh
 cargo build --workspace --locked
@@ -107,4 +107,4 @@ runtime 测试使用手动推进的逻辑时钟。宿主冒烟测试启动真实
 
 ## Arch 安装包与 CI
 
-CI 使用专用 `deskwaifu-rust` runner 编译并打出 Arch 包，`deskwaifu-gui` runner 安装该包后运行验收用例；两个作业串行，包经宿主机 `/transfer` 目录传递，不接受 artifact 中转。私有 CI 镜像内置 Cubism Native SDK 5-r.5、GLEW 及 Haru、Hiyori、Mao 模型。运行 `bash scripts/rebuild-ci-image.sh` 构建镜像、离线验收 Live2D 并通过 SSH 私下传输，按输出的镜像 ID 更新 runner。发布构建保持非 root makepkg，直接安装 Cargo 产物，生成包含原生 `terminal` 和控制面板的 `deskwaifu-bin` 包。详情见 [打包说明](packaging/release/README.md)。
+CI 使用专用 `deskwaifu-rust` runner 编译并打出 Arch 包，`deskwaifu-gui` runner 安装该包后运行验收用例；两个作业串行，包经宿主机 `/transfer` 目录传递，不接受 artifact 中转。私有 CI 镜像包含 Mesa lavapipe Vulkan ICD。运行 `bash scripts/rebuild-ci-image.sh` 构建镜像、使用合成模型 fixture 离线验收真实 Vulkan 渲染，并通过 SSH 私下传输；按输出的镜像 ID 更新 runner。发布构建保持非 root makepkg，离线编译 Ayagami 并生成包含 `terminal` 和控制面板的 `deskwaifu-bin` 包。详情见 [打包说明](packaging/release/README.md)。
