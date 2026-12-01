@@ -1,0 +1,26 @@
+[package]
+name = "live2d-renderer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.97"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1"
+ash = { version = "0.38", default-features = false }
+ayagami = { git = "https://github.com/AyagamiDev/ayagami", rev = "b7bcb8cdedc2adc970ae88fdb6ef6bdbe038ca46" }
+ayagami-render = { git = "https://github.com/AyagamiDev/ayagami", rev = "b7bcb8cdedc2adc970ae88fdb6ef6bdbe038ca46" }
+glam = "0.33.1"
+libc = "0.2"
+pollster = "0.3"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = { version = "29.0", features = ["vulkan"] }
+
+[dev-dependencies]
+png = "0.18"
+tempfile = "3"
+
+[lints]
+workspace = true

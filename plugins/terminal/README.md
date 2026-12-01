@@ -1,18 +1,18 @@
 # terminal 插件
 
-`terminal` 负责 Live2D 模型展示、交互和设置。当前验证路径使用 SCTK layer-shell 和 `wl_shm`。请按 [Cubism 构建说明](<../../crates/cubism-bridge/README.md>) 设置 SDK 和 GLEW 路径，然后构建原生插件。
+`terminal` 负责 Live2D 模型展示、交互和设置。模型由 [Ayagami 与 Vulkan](<../../crates/live2d-renderer/README.md>) 离屏渲染，通过 SCTK layer-shell 和 `wl_shm` 呈现。
 
 ```sh
 cargo build --workspace --locked
 ./scripts/deploy-plugins.sh
 ```
 
-启动宿主后，可用独立 CLI 操作。Arch 包会直接安装插件，不需要运行部署辅助脚本。
+启动宿主后可用独立 CLI 操作。将 `MODEL` 设为自备模型的 `.model3.json` 路径。Arch 包会直接安装插件。
 
 ```sh
 deskwaifucli terminal catalog ./models
 deskwaifucli terminal status
-deskwaifucli terminal load "$CUBISM_SDK_DIR/Samples/Resources/Haru/Haru.model3.json"
+deskwaifucli terminal load "$MODEL"
 deskwaifucli terminal motions
 deskwaifucli terminal motion Idle 1
 deskwaifucli terminal expressions
@@ -23,7 +23,7 @@ deskwaifucli terminal hide
 deskwaifucli terminal show
 ```
 
-`terminal catalog [DIRECTORY]` 无需 Cubism SDK 或 Wayland。省略 `DIRECTORY` 时，优先使用非空的 `DESKWAIFU_MODEL_DIR`，否则使用 `$XDG_DATA_HOME/deskwaifu/models`。如果 `XDG_DATA_HOME` 未设置或不是绝对路径，则使用 `$HOME/.local/share/deskwaifu/models`。XDG 默认目录尚未创建时返回 `{"models":[]}`，显式指定或由 `DESKWAIFU_MODEL_DIR` 指定的目录不存在时返回错误。
+`terminal catalog [DIRECTORY]` 可在没有图形会话时运行。省略 `DIRECTORY` 时，优先使用非空的 `DESKWAIFU_MODEL_DIR`，否则使用 `$XDG_DATA_HOME/deskwaifu/models`。如果 `XDG_DATA_HOME` 未设置或不是绝对路径，则使用 `$HOME/.local/share/deskwaifu/models`。XDG 默认目录尚未创建时返回 `{"models":[]}`，显式指定或由 `DESKWAIFU_MODEL_DIR` 指定的目录不存在时返回错误。
 
 模型默认目录也可以在宿主的共享配置中设定。`terminal catalog DIRECTORY` 的显式参数优先于该配置，随后才读取环境变量与 XDG 默认值。
 
@@ -63,4 +63,4 @@ deskwaifucli terminal show
 
 面板使用同一 IPC 连接执行 `terminal edit begin`、`terminal edit update X Y Z [CX CY CW CH]`，再选择 `terminal edit apply` 或 `terminal edit cancel`。应用将位置、缩放、裁剪写入 `terminal.transform`。取消或连接断开恢复编辑前的状态，保存失败保留当前草稿。每个 CLI 调用独立连接，适合单次预览。
 
-投递成功时返回 `accepted_operation_id`。使用 `terminal status` 查询 `snapshot.pending` 和最近 32 条 `snapshot.completed`，其中 `error` 为 `null` 表示操作成功。`snapshot.visible` 表示覆盖层已经提交可见帧。切换加载失败时保留旧模型和会话代号。切换成功后，排队中属于旧模型的动作和表情会返回会话已变更。脚本可在加载完成后再查询并提交新模型的动作。单独以 `cargo build -p deskwaifu-terminal --no-default-features` 构建时无需 SDK，渲染状态返回 `unavailable`。
+投递成功时返回 `accepted_operation_id`。使用 `terminal status` 查询 `snapshot.pending` 和最近 32 条 `snapshot.completed`，其中 `error` 为 `null` 表示操作成功。`snapshot.visible` 表示覆盖层已经提交可见帧。切换加载失败时保留旧模型和会话代号。切换成功后，排队中属于旧模型的动作和表情会返回会话已变更。脚本可在加载完成后再查询并提交新模型的动作。以 `cargo build -p deskwaifu-terminal --no-default-features` 构建时可查询模型目录，渲染状态返回 `unavailable`。

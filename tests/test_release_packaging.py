@@ -36,7 +36,7 @@ def archive(path, files):
             target.addfile(info, io.BytesIO(data))
 
 
-def rust_fixture(*, voice=True, panel=False):
+def rust_fixture(*, voice=True, panel=False, ayagami=False):
     """Offline Cargo workspace fixture with real binaries and cdylibs."""
     files = {
         "deskwaifu/src/main.rs": ('fn main() { assert_eq!(std::env::args().len(), 1); '
@@ -51,6 +51,10 @@ def rust_fixture(*, voice=True, panel=False):
         packages["plugins/terminal"] = "deskwaifu-terminal"
         packages["apps/terminal-panel"] = "deskwaifu-terminal-panel"
         files["deskwaifu/apps/terminal-panel/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
+    if panel:
+        renderer = "live2d-renderer" if ayagami else "cubism-bridge"
+        packages[f"crates/{renderer}"] = renderer
+        files[f"deskwaifu/crates/{renderer}/src/lib.rs"] = ""
     for directory, name in packages.items():
         path = "deskwaifu" if directory == "." else f"deskwaifu/{directory}"
         manifest = f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
@@ -77,7 +81,7 @@ class PackagingTest(unittest.TestCase):
     def test_real_makepkg_rust_package_and_checksums(self):
         with tempfile.TemporaryDirectory(prefix="release-rust-", dir=TEMP_ROOT) as temporary:
             work = Path(temporary)
-            archive(work / "deskwaifu.tar.gz", rust_fixture(panel=True))
+            archive(work / "deskwaifu.tar.gz", rust_fixture(panel=True, ayagami=True))
             payload = packaging.prepare(work, TAG, COMMIT)
             (work / "packages").mkdir()
             env = dict(os.environ, PKGDEST=str(work / "packages"), SOURCE_DATE_EPOCH="1700000000",
@@ -85,7 +89,7 @@ class PackagingTest(unittest.TestCase):
             result = subprocess.run(["makepkg", "--nodeps", "--noconfirm"], cwd=work, env=env,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertEqual(payload, "rust-v3")
+            self.assertEqual(payload, "rust-v4")
             packaging.verify(work / "packages", TAG, COMMIT, payload)
             self.assertEqual(len(upload.load_assets(work / "packages", TAG, COMMIT)), 3)
             package = next((work / "packages").glob("*.pkg.tar.zst"))
@@ -124,15 +128,20 @@ class PackagingTest(unittest.TestCase):
             self.assertTrue(panel_path.read_bytes().startswith(b"\x7fELF"))
             self.assertEqual(subprocess.check_output([str(panel_path)], text=True), "panel fixture\n")
 
-    # 测试目的：三个 Rust 载荷均直接离线构建，并要求 Cargo release 目录包含对应产物。
+    # 测试目的：所有 Rust 载荷均直接离线构建，并要求 Cargo release 目录包含对应产物。
     # 测试方法：编译夹具，移走所需产物。即使 plugins 子目录有同名插件，打包也必须报错。
     @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
     def test_real_rust_fixture_build_and_install_without_arch_tools(self):
-        variants = ((False, False, "rust-v1"), (True, False, "rust-v2"), (True, True, "rust-v3"))
-        for voice, panel, expected_payload in variants:
+        variants = (
+            (False, False, False, "rust-v1"),
+            (True, False, False, "rust-v2"),
+            (True, True, False, "rust-v3"),
+            (True, True, True, "rust-v4"),
+        )
+        for voice, panel, ayagami, expected_payload in variants:
             with self.subTest(payload=expected_payload), tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
                 work = Path(temporary)
-                fixture = rust_fixture(voice=voice, panel=panel)
+                fixture = rust_fixture(voice=voice, panel=panel, ayagami=ayagami)
                 archive(work / "deskwaifu.tar.gz", fixture)
                 payload = packaging.prepare(work, TAG, COMMIT)
                 self.assertEqual(payload, expected_payload)
@@ -153,10 +162,16 @@ class PackagingTest(unittest.TestCase):
                                                    "_", recipe], text=True).splitlines()
                 expected_depends = {"glibc", "gcc-libs", "libpipewire", "wl-clipboard"}
                 if panel:
-                    expected_depends |= {"libglvnd", "systemd-libs", "wayland", "fontconfig", "freetype2",
+                    expected_depends |= {"systemd-libs", "wayland", "fontconfig", "freetype2",
                                          "libxkbcommon", "libxkbcommon-x11", "libxcb", "libx11", "vulkan-icd-loader"}
+                    expected_depends.add("vulkan-driver" if ayagami else "libglvnd")
                 self.assertEqual(set(depends), expected_depends)
-                self.assertEqual("cmake" in (work / "PKGBUILD").read_text(), panel)
+                recipe_text = (work / "PKGBUILD").read_text()
+                self.assertEqual("cmake" in recipe_text, expected_payload == "rust-v3")
+                self.assertEqual("vulkan-driver: Vulkan rendering for the terminal panel" in recipe_text,
+                                 expected_payload == "rust-v3")
+                lock_flag = "--frozen" if ayagami else "--locked"
+                self.assertIn(f"CARGO_NET_OFFLINE=true cargo build --workspace {lock_flag} --release", recipe_text)
                 info = {"pkgname": ["deskwaifu-bin"], "pkgver": [TAG + "-1"], "arch": ["x86_64"],
                         "depend": depends}
                 files = {str(path.relative_to(installed)) for path in installed.rglob("*") if not path.is_dir()}
@@ -193,9 +208,18 @@ class PackagingTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"Missing package files: .*{artifact}"):
                         packaging.verify_content("deskwaifu-bin", info, files - {member}, TAG, payload)
 
-    def test_rust_release_uses_offline_locked_workspace_build(self):
+    def test_ayagami_payload_requires_matching_archived_lockfile(self):
+        with tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            fixture = rust_fixture(panel=True, ayagami=True)
+            fixture["deskwaifu/Cargo.lock"] = rust_fixture(panel=True)["deskwaifu/Cargo.lock"]
+            archive(work / "deskwaifu.tar.gz", fixture)
+            with self.assertRaisesRegex(ValueError, "lacks its locked renderer"):
+                packaging.prepare(work, TAG, COMMIT)
+            self.assertFalse((work / "PKGBUILD").exists())
+
+    def test_rust_release_recipe_and_workflow_use_the_build_environment(self):
         recipe = (ROOT / "packaging/release/PKGBUILD.in").read_text()
-        self.assertIn("CARGO_NET_OFFLINE=true cargo build --workspace --locked --release", recipe)
         self.assertNotIn("scripts/build.sh", recipe)
         self.assertIn('"$pkgdir/usr/bin/deskwaifu"', recipe)
         self.assertNotIn("private-deps", recipe)
@@ -211,7 +235,7 @@ class PackagingTest(unittest.TestCase):
     # 测试方法：以假 cargo/makepkg 捕获真实 env -i 的变量，模拟不同载荷和缺失目录。
     def test_release_fetch_is_unprivileged_and_shares_offline_build_cache(self):
         script = (ROOT / "scripts/release-build.sh").read_text()
-        phase = script[script.index('# Only the rust-v3 payload'):script.index('output="$root/release-assets"')]
+        phase = script[script.index('# Historical rust-v3 archives'):script.index('output="$root/release-assets"')]
         with tempfile.TemporaryDirectory(prefix="release-fetch-", dir=TEMP_ROOT) as temporary:
             work = Path(temporary)
             tools = work / "tools"
@@ -271,9 +295,10 @@ with open({str(log)!r}, "a") as stream:
             def run(**overrides):
                 return subprocess.run(["bash", "-euc", phase], env=env | overrides, capture_output=True, text=True)
 
-            for payload in ("rust-v1", "rust-v2", "rust-v3"):
+            for payload in ("rust-v1", "rust-v2", "rust-v3", "rust-v4"):
                 with self.subTest(payload=payload):
-                    result = run(payload=payload)
+                    overrides = {"CUBISM_SDK_DIR": "", "CUBISM_GLEW_DIR": ""} if payload == "rust-v4" else {}
+                    result = run(payload=payload, **overrides)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     calls = [json.loads(line) for line in log.read_text().splitlines()]
                     self.assertEqual([call["tool"] for call in calls], ["cargo", "makepkg"])
@@ -317,7 +342,7 @@ with open({str(log)!r}, "a") as stream:
             commit = git("rev-parse", "HEAD")
             git("tag", "0.1.0")
             historical.write_text("# newer source\n")
-            (repo / "Cargo.toml").write_text(rust_fixture(panel=True)["deskwaifu/Cargo.toml"])
+            (repo / "Cargo.toml").write_text(rust_fixture(panel=True, ayagami=True)["deskwaifu/Cargo.toml"])
             git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "later")
             env_file = root / "env"
             env = dict(os.environ, RELEASE_EVENT="workflow_dispatch", RELEASE_REF="refs/heads/main",

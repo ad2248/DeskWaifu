@@ -1,6 +1,6 @@
 use std::{env, error::Error, fs::File, io::BufWriter, path::PathBuf};
 
-use cubism_bridge::{Runtime, rgba_len, unpremultiply_rgba};
+use live2d_renderer::{Runtime, rgba_len, unpremultiply_rgba};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .into_string()
                 .map_err(|_| usage)?
                 .parse()?;
-            if frames == 0 || frames > 3600 || args.next().is_some() {
+            if !(1..=3600).contains(&frames) || args.next().is_some() {
                 return Err(usage.into());
             }
             Some((group, index, frames))
@@ -32,9 +32,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     const WIDTH: u32 = 640;
     const HEIGHT: u32 = 640;
     let runtime = Runtime::new(WIDTH, HEIGHT)?;
-    eprintln!("OpenGL renderer: {}", runtime.renderer());
+    eprintln!("Vulkan adapter: {}", runtime.renderer());
     let mut model = runtime.load(&model_path)?;
-    eprintln!("Cubism masking: {}", model.uses_masking());
     let mut pixels = vec![0; rgba_len(WIDTH, HEIGHT).expect("valid example dimensions")];
     if let Some((group, index, frames)) = motion {
         model.play_motion(&group, index)?;
@@ -45,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         model.render(0.0, &mut pixels)?;
     }
     if !pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0) {
-        return Err("Cubism produced an entirely transparent frame".into());
+        return Err("Ayagami rendered an entirely transparent frame".into());
     }
     unpremultiply_rgba(pixels.as_chunks_mut::<4>().0);
     let mut encoder = png::Encoder::new(BufWriter::new(File::create(output)?), WIDTH, HEIGHT);

@@ -15,24 +15,27 @@ V3_DEPENDS = MAIN_DEPENDS | {
     "libglvnd", "systemd-libs", "wayland", "fontconfig", "freetype2", "libxkbcommon",
     "libxkbcommon-x11", "libxcb", "libx11", "vulkan-icd-loader",
 }
+V4_DEPENDS = (V3_DEPENDS - {"libglvnd"}) | {"vulkan-driver"}
 MAIN_MAKEDEPENDS = ("cargo", "clang", "pkgconf")
 MAIN_OPTDEPENDS = ("pipewire: microphone capture daemon", "wireplumber: default microphone selection")
 PACKAGE_NAMES = ("deskwaifu-bin",)
 TEST_PLUGINS = ("libdeskwaifu_test_plugin.so",)
 VOICE_PLUGINS = (*TEST_PLUGINS, "libdeskwaifu_voice_input.so")
+TERMINAL_PLUGINS = (*VOICE_PLUGINS, "libdeskwaifu_terminal.so")
 PLUGINS_BY_PAYLOAD = {
     "rust-v1": TEST_PLUGINS,
     "rust-v2": VOICE_PLUGINS,
-    "rust-v3": (*VOICE_PLUGINS, "libdeskwaifu_terminal.so"),
+    "rust-v3": TERMINAL_PLUGINS,
+    "rust-v4": TERMINAL_PLUGINS,
 }
 
 
 def runtime_dependencies(payload):
-    return V3_DEPENDS if payload == "rust-v3" else MAIN_DEPENDS
+    return {"rust-v3": V3_DEPENDS, "rust-v4": V4_DEPENDS}.get(payload, MAIN_DEPENDS)
 
 
 def bin_artifacts(payload):
-    return ("deskwaifucli", "deskwaifu-terminal-panel") if payload == "rust-v3" else ("deskwaifucli",)
+    return ("deskwaifucli", "deskwaifu-terminal-panel") if payload in {"rust-v3", "rust-v4"} else ("deskwaifucli",)
 
 
 def digest(path):
@@ -40,26 +43,34 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def select_payload(manifest):
+def select_payload(manifest, cargo_lock=None):
     # Use declarations in the selected source, never the presence of build outputs.
     members = tomllib.loads(manifest.decode()).get("workspace", {}).get("members", [])
     if "plugins/test-plugin" not in members:
         raise ValueError("Selected source lacks the supported DeskWaifu Rust workspace")
     if "apps/terminal-panel" in members:
+        if "crates/live2d-renderer" in members:
+            packages = tomllib.loads(cargo_lock.decode()).get("package", []) if cargo_lock else []
+            if not any(package.get("name") == "live2d-renderer" and "source" not in package for package in packages):
+                raise ValueError("Selected Ayagami source lacks its locked renderer")
+            return "rust-v4"
         return "rust-v3"
     return "rust-v2" if "plugins/voice-input" in members else "rust-v1"
 
 
 def prepare(directory, tag, commit):
     source = directory / "deskwaifu.tar.gz"
+    inputs = {}
     with tarfile.open(source, "r|gz") as archive:
         for member in archive:
-            if member.name == "deskwaifu/Cargo.toml" and member.isfile():
-                with archive.extractfile(member) as manifest:
-                    payload = select_payload(manifest.read())
-                break
-        else:
-            raise ValueError("Selected source archive lacks deskwaifu/Cargo.toml")
+            if member.isfile() and member.name in {"deskwaifu/Cargo.toml", "deskwaifu/Cargo.lock"}:
+                with archive.extractfile(member) as stream:
+                    inputs.setdefault(member.name, stream.read())
+                if len(inputs) == 2:
+                    break
+    if "deskwaifu/Cargo.toml" not in inputs:
+        raise ValueError("Selected source archive lacks deskwaifu/Cargo.toml")
+    payload = select_payload(inputs["deskwaifu/Cargo.toml"], inputs.get("deskwaifu/Cargo.lock"))
     makedepends = MAIN_MAKEDEPENDS
     optdepends = MAIN_OPTDEPENDS
     if payload == "rust-v3":
@@ -69,6 +80,7 @@ def prepare(directory, tag, commit):
     replacements = {
         "@SOURCE_SHA@": digest(source),
         "@DEPENDS@": shlex.join(sorted(runtime_dependencies(payload))),
+        "@CARGO_LOCK_FLAG@": "--frozen" if payload == "rust-v4" else "--locked",
         "@MAKEDEPENDS@": shlex.join(makedepends),
         "@OPTDEPENDS@": shlex.join(optdepends),
         "@BINARIES@": shlex.join(bin_artifacts(payload)),

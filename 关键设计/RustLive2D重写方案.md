@@ -2,9 +2,9 @@
 
 ## 组件与线程
 
-`terminal` 是 Linux x86_64 / Wayland 上负责 Live2D 模型展示与交互的动态插件。宿主线程通过 `Plugin::on_command` 接收命令，读取最近的状态快照，管理编辑及配置写入，并将渲染操作投递到有界队列。`layer-shell-probe` 提供呈现 worker，同一专用线程持有 Wayland 连接、surface、EGL 上下文和 Cubism 模型。终止通过独立于命令队列的通道唤醒 worker，插件等线程退出后再返回 `stop`。 [插件入口](<../plugins/terminal/src/lib.rs#L805>) · [呈现 worker](<../crates/layer-shell-probe/src/worker.rs#L208>)
+`terminal` 是 Linux x86_64 / Wayland 上负责 Live2D 模型展示与交互的动态插件。宿主线程通过 `Plugin::on_command` 接收命令，读取最近的状态快照，管理编辑及配置写入，并将渲染操作投递到有界队列。`layer-shell-probe` 提供呈现 worker，同一专用线程持有 Wayland 连接、surface 和 Vulkan 离屏渲染器。终止通过独立于命令队列的通道唤醒 worker，插件等线程退出后再返回 `stop`。 [插件入口](<../plugins/terminal/src/lib.rs#L805>) · [呈现 worker](<../crates/layer-shell-probe/src/worker.rs#L208>)
 
-`cubism-bridge` 通过 C ABI 调用 Cubism Native SDK。C++ 桥接层管理 Framework、模型、纹理、动画、表情和 OpenGL 渲染器。Rust 包装将原生句柄限制在所属线程，使用离屏 EGL 上下文和 OpenGL 渲染 `RGBA8` 像素。默认 workspace 构建启用 `terminal` 的原生渲染和 KWin 全局指针支持，设置 `CUBISM_SDK_DIR` 和 `CUBISM_GLEW_DIR` 后由 Cargo 通过 `build.rs` 调用 CMake 构建桥接。单独构建 `deskwaifu-terminal --no-default-features` 时无需 SDK，模型目录查询仍可用，渲染状态为 `unavailable`。 [构建与设备接口](<../crates/cubism-bridge/README.md>) · [插件 features](<../plugins/terminal/Cargo.toml#L10>)
+`live2d-renderer` 使用 Ayagami 和 wgpu/Vulkan 在离屏纹理中渲染 RGBA 像素，再通过 CPU 读回供 layer-shell worker 写入 `wl_shm`。默认 workspace 构建启用 `terminal` 原生渲染和 KWin 全局指针支持。模型文件由用户提供，model3 模型和终端控制接口保持现有格式。 [渲染与设备接口](<../crates/live2d-renderer/README.md>) · [插件 features](<../plugins/terminal/Cargo.toml#L10>)
 
 ## 呈现与输入
 
@@ -17,7 +17,7 @@ worker 用 SCTK 建立 `overlay` 层的 layer-shell surface，设置 `exclusive_
 | 输出选择 | `terminal outputs` 查询 Wayland 输出，`terminal output [NAME]` 保存选定连接器或恢复自动选择。`terminal focused-output` 通过 Sway 或 Hyprland IPC 临时移至焦点屏。 |
 | 跨屏拖动 | Hyprland 光标查询为屏幕编辑提供跨屏位置。查询不可用时可在当前输出拖动。 |
 | 全局视线 | KDE 会话可使用 KWin D-Bus 临时脚本采样全局指针，缺少可用样本时使用覆盖层局部指针。插件退出时卸载脚本。脚本运行后会检测宿主消失并卸载自身，强制终止发生在加载后、运行前时可能残留到 KWin 会话结束。 |
-| 渲染设备 | EGL 自动选择设备或根据用户配置的完整 PCI 地址、绝对 DRM render node 路径创建离屏上下文。设备设置在下一次启动生效。初始化失败时宿主仍可查询状态并改选设备。 |
+| 渲染设备 | Vulkan 自动选择设备，也接受 PCI 地址或绝对 DRM render node 路径（包括指向 render node 的符号链接）。设备身份取自驱动报告的 PCI/DRM 信息；指定设备无法匹配时返回错误。 |
 
 ## 命令与控制面板
 
@@ -37,6 +37,6 @@ python3 scripts/migrate-live2d-config.py LEGACY_CONFIG \
 
 输出可包含 `output`、`gpu`、透明度、注视半径、表情超时、裁剪、模型目录和启动模型。负数表情超时统一转换为 `-1`。位置和缩放需在面板预览后手动设置，合并裁剪时可保留已有 `transform` 的位置和缩放。目录及启动模型选项接收绝对路径，启动模型应为 `.model3.json`。脚本会报告不支持或无法自动映射的字段。
 
-## 待验收
+## 离屏渲染验证
 
-双硬件 GPU 的显式设备选择待使用两个不同的 PCI 地址验证。 [设备选择测试](<../crates/cubism-bridge/README.md>)
+离屏集成测试使用合成 model3 fixture 检查像素输出。 [设备选择与渲染测试](<../crates/live2d-renderer/README.md>)

@@ -58,7 +58,8 @@ def verify_assets(directory, tag, commit):
     release_tool("release-upload").load_assets(directory, tag, commit)
     packaging = release_tool("release-packaging")
     # The public asset manifest is unchanged; select from the exact verified source commit.
-    payload = packaging.select_payload(download(f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/Cargo.toml"))
+    base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
+    payload = packaging.select_payload(download(base + "Cargo.toml"), download(base + "Cargo.lock"))
     checksums = []
     dependencies = {}
     for name in PACKAGES:
