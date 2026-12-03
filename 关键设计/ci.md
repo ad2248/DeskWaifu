@@ -654,7 +654,7 @@ tar --zstd -cf /tmp/test-records.tar.zst -C /tmp/test-records .
 | 两个 runner 必须同机 | 以后把 GUI 验收机拆出去，共享目录就不可用 | 现在都在 `st`；拆分时把「写/读 `/transfer`」换成 artifact，接口只有一条路径变量 |
 | 串行使 PR 反馈变慢 | 排队与等待时间翻倍 | `cancel-in-progress`（仅 PR）+ 后续评估把 `build` 缓存命中的增量构建 |
 | 验收机没有 root | `pacman -U` 失败 | `test` 作业显式 `id -u = 0` 检查；runner 仍保持非特权容器 |
-| GUI 镜像缺运行依赖 | 安装阶段红 | 镜像 toolchain 阶段已装齐 rust-v3 运行依赖；`rebuild-ci-image.sh` 增加一项「解包并 `pacman -T` 校验依赖」 |
+| GUI 镜像缺运行依赖 | 安装阶段红 | 镜像 toolchain 阶段已装齐打包运行依赖；`rebuild-ci-image.sh` 增加一项「解包并 `pacman -T` 校验依赖」 |
 | `/transfer` 残留堆积 | 占磁盘 | `test` 的 `always()` 清理 + `build` 开头按 1 天清理；`/srv` 现有 50G 可用 |
 | 清理步骤误删目录 | 删掉别的 run 或宿主目录 | 只删 `case` 匹配 `/transfer/*` 的变量；变量为空时拒绝执行 |
 | 共享目录跨作业可写 | PR 代码（容器内 root）留下的文件被下一个作业读到 | 按 run 分目录 + `ready.json` 绑定 commit 与摘要；残留 1 天后强制清理 |
