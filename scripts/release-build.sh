@@ -41,18 +41,6 @@ id -u "$build_user" >/dev/null 2>&1 ||
     useradd --uid 2000 --user-group --no-create-home --home-dir "$work/home" --shell /bin/bash "$build_user"
 chown -R "$build_user:$build_user" "$work"
 
-# Historical rust-v3 archives require local Cubism and GLEW inputs.
-sdk_env=()
-if [[ $payload == rust-v3 ]]; then
-    for key in CUBISM_SDK_DIR CUBISM_GLEW_DIR; do
-        input=${!key:-}
-        if [[ $input != /* || ! -d $input ]]; then
-            echo "Set $key to an absolute directory" >&2
-            exit 1
-        fi
-        sdk_env+=("$key=$input")
-    done
-fi
 # Offline CI uses the runner image's Cargo sources. Otherwise fetch the selected
 # archive's locked dependencies before entering the offline package build.
 if [[ ${DESKWAIFU_CI_OFFLINE:-0} == 1 ]]; then
@@ -89,7 +77,7 @@ if [[ ${DESKWAIFU_CI_SCCACHE:-0} == 1 && -z ${RELEASE_TOOLS_DIR:-} ]] && mountpo
 fi
 runuser -u "$build_user" -- env -i PATH=/usr/bin:/bin HOME="$work/home" \
     SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" TZ=UTC LANG=C.UTF-8 \
-    PKGDEST="$work/packages" CARGO_HOME="$work/home/.cargo" CARGO_NET_OFFLINE=true "${sdk_env[@]}" \
+    PKGDEST="$work/packages" CARGO_HOME="$work/home/.cargo" CARGO_NET_OFFLINE=true \
     bash -euc 'cd "$1"; shift; exec "$@"' _ "$work" "${build_command[@]}"
 output="$root/release-assets"
 mkdir "$output" # Refuse stale artifacts from another tag/run.

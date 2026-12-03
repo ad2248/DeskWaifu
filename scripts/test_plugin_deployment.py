@@ -67,6 +67,7 @@ class PluginDeploymentTest(unittest.TestCase):
                 (profile / f"libdeskwaifu_{name}.so").write_text("plugin")
             with tarfile.open(root / "deskwaifu.tar.gz", "w:gz") as archive:
                 archive.add(ROOT / "Cargo.toml", arcname="deskwaifu/Cargo.toml")
+                archive.add(ROOT / "Cargo.lock", arcname="deskwaifu/Cargo.lock")
             PACKAGING.prepare(root, "1.2.3", "a" * 40)
             subprocess.run(["bash", "-euc", 'source "$1"; package', "_",
                             str(root / "PKGBUILD")], check=True,
