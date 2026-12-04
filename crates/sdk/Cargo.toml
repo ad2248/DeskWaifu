@@ -1,0 +1,12 @@
+[package]
+name = "deskwaifu-sdk"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-core = "0.3"
+serde_json = "1"
+
+[lints]
+workspace = true

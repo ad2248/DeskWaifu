@@ -13,7 +13,7 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "ad2248/DeskWaifu"
-PACKAGES = ("deskwaifu-bin", "deskwaifu-ocr-bin")
+PACKAGES = ("deskwaifu-bin",)
 
 
 def release_tool(name):
@@ -57,6 +57,9 @@ def verify_assets(directory, tag, commit):
     # Reuse the producer's manifest, checksum and payload contract.
     release_tool("release-upload").load_assets(directory, tag, commit)
     packaging = release_tool("release-packaging")
+    # The public asset manifest is unchanged; select from the exact verified source commit.
+    base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
+    payload = packaging.select_payload(download(base + "Cargo.toml"), download(base + "Cargo.lock"))
     checksums = []
     dependencies = {}
     for name in PACKAGES:
@@ -70,27 +73,25 @@ def verify_assets(directory, tag, commit):
                 continue
             if not entry.startswith("usr/") or ".." in Path(entry).parts:
                 raise ValueError(f"Unsupported binary package path: {entry}")
-        packaging.verify_content(name, info, files, tag)
+        packaging.verify_content(name, info, files, tag, payload)
         checksums.append(hashlib.sha256(path.read_bytes()).hexdigest())
         dependencies[name] = set(info.get("depend", []))
     return checksums, dependencies
 
 
-def verify_dependencies(dependencies, tag, srcinfo):
+def verify_dependencies(dependencies, srcinfo):
     srcinfo = "\n".join(line.strip() for line in srcinfo.splitlines())
     sections = srcinfo.split("\npkgname = ")
-    metadata = release_tool("release-packaging").metadata
+    packaging = release_tool("release-packaging")
+    metadata = packaging.metadata
     base = metadata(sections[0])
-    version = base['pkgver'][0]
     declared = {}
     for section in sections[1:]:
         name, _, fields = section.partition("\n")
         declared[name] = set(base.get("depends", [])) | set(metadata(fields).get("depends", []))
+    for required in (*dependencies.values(), *declared.values()):
+        packaging.verify_unversioned_dependencies(required)
     for name, required in dependencies.items():
-        # Upstream pkgrel and the AUR recipe revision are deliberately independent.
-        # The OCR split package accepts any compatible main package at this release or newer.
-        required = {f"deskwaifu-bin>={version}" if dep == f"deskwaifu-bin={tag}-1" else dep
-                    for dep in required}
         missing = required - declared.get(name, set())
         if missing:
             raise ValueError(f"AUR recipe omits upstream dependencies for {name}: {sorted(missing)}; "
@@ -128,11 +129,18 @@ def update(tag):
             (directory / name).write_bytes(download(base + name))
         commit = public_tag_commit(tag)
         checksums, dependencies = verify_assets(directory, tag, commit)
-        text = render_recipe((recipe / "PKGBUILD").read_text(), tag, checksums)
+        current = (recipe / "PKGBUILD").read_text()
+        if "deskwaifu-ocr-bin" in current:
+            # A split OCR recipe can use the Rust template for a different tag.
+            old_tag = re.search(r"^_tag=(\S+)$", current, re.M).group(1)
+            if old_tag == tag:
+                raise ValueError("Cannot replace a legacy release with Rust assets")
+            current = (ROOT / "packaging/aur-template/PKGBUILD").read_text()
+        text = render_recipe(current, tag, checksums)
         # Generate metadata before changing either maintained file.
         (directory / "PKGBUILD").write_text(text)
         srcinfo = subprocess.check_output(["makepkg", "--printsrcinfo"], cwd=directory, text=True)
-        verify_dependencies(dependencies, tag, srcinfo)
+        verify_dependencies(dependencies, srcinfo)
         (recipe / "PKGBUILD").write_text(text)
         (recipe / ".SRCINFO").write_text(srcinfo)
     subprocess.run(["git", "diff", "--", "PKGBUILD", ".SRCINFO"], cwd=recipe, check=True)

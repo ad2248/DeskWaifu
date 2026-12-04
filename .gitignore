@@ -1,7 +1,7 @@
-build
-build-*
-CubismSdkForNative*
+/target/
+/rust/target/
+/release-assets/
+/build*
 models
-thirdParty/glew
-thirdParty/glfw
+__pycache__/
 CLAUDE.md

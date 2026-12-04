@@ -1,0 +1,82 @@
+#include "contracts/ConfigStore.hpp"
+#include "TestTemporaryDirectory.hpp"
+#include <fstream>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define CHECK(condition)                                                                                                                                                           \
+    do {                                                                                                                                                                           \
+        if (!(condition)) {                                                                                                                                                        \
+            std::cerr << __LINE__ << ": " << #condition << '\n';                                                                                                                   \
+            return 1;                                                                                                                                                              \
+        }                                                                                                                                                                          \
+    } while (false)
+
+int main()
+{
+    const std::string directory = MakeTestTemporaryDirectory("config-store-test");
+    CHECK(!directory.empty());
+    if (const char* root = std::getenv("TMPDIR")) {
+        CHECK(directory.find(std::string(root) + "/") == 0);
+    }
+    const std::string path = std::string(directory) + "/config.json";
+    auto write = [&](const std::string& text) {
+        std::ofstream file(path);
+        file << text;
+    };
+    write("{\n // keep this comment\n \"other\": {\"model_x\": 9},\n \"model_x\": 1, // keep this too\n \"model_region\": {\"x\":100,\"width\":800,\"height\":600}\n}\n");
+    CHECK(chmod(path.c_str(), 0640) == 0);
+    ConfigStore store(path);
+    std::string error;
+    ConfigStore::Snapshot before, saved, parsed;
+    CHECK(store.Read(before, error));
+    CHECK(store.Commit("{\"model_x\":2.5,\"model_y\":-1}", before, saved, error));
+    CHECK(saved.values.at("model_x") == "2.5");
+    CHECK(saved.values.size() == 2 && saved.values.at("model_y") == "-1");
+    CHECK(saved.document.find("// keep this comment") == std::string::npos);
+    CHECK(!saved.values.count("other") && !saved.values.count("model_region"));
+    struct stat st;
+    CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0640);
+    CHECK(!store.Commit("{\"model_x\":3}", before, parsed, error));
+    // 整个文档写入也必须检测无关字段的外部编辑。
+    auto expected = saved;
+    CHECK(store.Commit("{\"other\":[1,2,3]}", saved, parsed, error));
+    CHECK(!store.Commit("{\"model_x\":4}", expected, saved, error));
+    CHECK(store.Read(saved, error) && saved.values.at("other") == "[1,2,3]");
+    CHECK(store.Commit("{}", saved, saved, error));
+    CHECK(saved.values.empty());
+    CHECK(store.Commit("{\"model_x\":5}", saved, parsed, error));
+    CHECK(store.Commit("{\"model_x\":6}", saved, saved, error, true));
+    CHECK(saved.values.at("model_x") == "6");
+    CHECK(!store.Commit("{broken", saved, parsed, error));
+    CHECK(store.Read(parsed, error) && parsed.values == saved.values);
+    write("{broken");
+    CHECK(!store.Commit("{\"model_x\":0}", saved, parsed, error, true));
+    std::ifstream invalid(path);
+    std::string actual;
+    std::getline(invalid, actual);
+    CHECK(actual == "{broken");
+    write("{}");
+    std::string link = std::string(directory) + "/link.json";
+    CHECK(symlink(path.c_str(), link.c_str()) == 0);
+    ConfigStore linked(link);
+    CHECK(linked.Read(before, error));
+    CHECK(linked.Commit("{\"model_x\":7}", before, saved, error));
+    CHECK(lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(store.Read(parsed, error) && parsed.values.at("model_x") == "7");
+    CHECK(unlink(link.c_str()) == 0);
+    CHECK(symlink("missing.json", link.c_str()) == 0);
+    CHECK(!linked.Read(parsed, error));
+    CHECK(!linked.Commit("{\"model_x\":0}", before, saved, error));
+    CHECK(lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(unlink(link.c_str()) == 0);
+    CHECK(unlink(path.c_str()) == 0);
+    ConfigStore missing(std::string(directory) + "/new/config.json");
+    CHECK(missing.Read(before, error));
+    CHECK(missing.Commit("{\"model_scale\":1}", before, saved, error));
+    CHECK(unlink(missing.Path().c_str()) == 0);
+    CHECK(rmdir((std::string(directory) + "/new").c_str()) == 0);
+    CHECK(rmdir(directory.c_str()) == 0);
+    return 0;
+}

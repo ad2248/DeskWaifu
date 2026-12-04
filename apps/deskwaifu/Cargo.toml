@@ -1,0 +1,13 @@
+[package]
+name = "deskwaifu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+deskwaifu-os = { path = "../../crates/os" }
+tokio = { version = "1", features = ["macros", "rt"] }
+deskwaifu-runtime.workspace = true
+
+[lints]
+workspace = true

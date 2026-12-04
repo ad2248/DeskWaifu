@@ -1,50 +1,36 @@
-# DeskWaifu CI 运行器
+# DeskWaifu Rust CI 运行器
 
-> 基线：`0058b7e`。本文区分规范要求、现行设计与证据边界：约束性措辞保留原文要求；现行行为和限制不自动升级为规范；仓库配置及测试描述不代表线上部署已验证。本次迁移不执行运维操作。
+CI 作业在固定的私有 Arch 镜像中构建 Cargo workspace。
 
-## 运维目标（未在线上验证）
+## 镜像与标签
 
-本文记录的部署使用 `st` 上的用户服务 `deskwaifu-ci-runner.service`，通过无根 Podman 运行容器任务，配置位于 `~/.config/deskwaifu-ci-runner/config.yaml`。预期限制为：
+- [Containerfile](../../Containerfile) 使用 Arch `base-devel` 与系统 `rust` 包（含 Cargo、rustfmt、Clippy），另外预装 CI 工具和原生依赖。Ayagami 使用 wgpu/Vulkan，镜像包含 Mesa lavapipe ICD；KWin 光标桥使用 `systemd-libs` 的 sd-bus，GPUI 面板使用 Wayland、FreeType、Fontconfig、XKB Common（含 X11）、XCB、X11 和 Vulkan loader。
+- 镜像使用 Arch `vulkan-swrast` 提供的 `/usr/share/vulkan/icd.d/lvp_icd.json`。
+- [镜像重建脚本](../../scripts/rebuild-ci-image.sh) 在断网容器里验证工具链、构建根工作区、检查面板产物和 KWin sd-bus 链接、用 lavapipe 对合成 fixture 运行真实离屏渲染测试。验收通过后通过 SSH 传输到 `${DESKWAIFU_RUNNER_HOST:-st}`，输出 `deskwaifu-rust:docker://sha256:...`。
+- 在 `st:~/.config/deskwaifu-ci-runner/config.yaml` 中将 `deskwaifu-rust` 标签指向通过验收的固定镜像，仅更新该标签。
+- 保持 `force_pull: false`、`docker_host: "-"`、`privileged: false`，不暴露宿主 Docker socket。
+- 两个 Runner 的 `container.network` 都设为 `host`，作业容器直接使用宿主机网络栈与解析器，runner 不再为每个作业建网。宿主回环由所有作业共用，sccache 因此按缓存目录使用各自的 UDS，不占用 TCP 端口。
 
-```yaml
-runner:
-  capacity: 4
-container:
-  valid_volumes:
-    - "**"
-  options: --cpus=8 --memory=8g --memory-swap=8g --tmpfs=/tmp:rw,exec,nosuid,size=4g,mode=1777 -v /srv/cache/deskwaifu-ci:/cache
-```
+## 无头 Plasma 会话
 
-这些只是片段，不能替换完整配置。保留已注册的运行器身份、通过镜像 ID 固定的 `deskwaifu-arch` 标签、`force_pull: false`、`docker_host: "-"`、`privileged: false`。运行器默认把 `/srv/cache/deskwaifu-ci` 挂到 `/cache` 供编译器缓存（ccache）使用；该挂载由运行器配置统一施加，工作流无需声明。
+CI 镜像提供 KWin、Plasma Shell、桌面组件和 Mesa 软件渲染。GUI CI 和 Rust 镜像验收均通过启动脚本启动 1280×800 的虚拟输出，等待 Wayland socket 及 KWin、Plasma Shell 的 D-Bus 服务就绪。脚本为每次运行创建私有 D-Bus 会话和 XDG 目录。界面用例可以用 `bash scripts/with-headless-plasma.sh <命令>` 在这个会话中运行。 [会话启动脚本](<../../scripts/with-headless-plasma.sh>)
 
-`valid_volumes` 为 `"**"`，即不做挂载白名单限制。此运行器只服务自有仓库，宿主机与代码均由同一人控制，白名单没有需要隔离的第三方。**不要写成空列表**：act_runner 3.5.0 的 `sanitizeConfig`（`act/container/docker_run.go`）在列表为空时会驳回全部 bind，包括运行器自己 `container.options` 里的 `-v`；日志出现 `[/srv/cache/deskwaifu-ci] is not a valid volume, will be ignored`，容器内没有 `/cache`，工作流的缓存探测全部回退为 `CCACHE_DISABLE=1`，且任务不报错。该状态曾在 `488cf96` 之后的每次构建中持续存在：ccache 从未生效，构建时长回到无缓存水平。空列表表示“不允许任何宿主挂载”，不是“不做限制”；`privileged: false` 此时也帮不上忙。
+`gui` 作业使用专用 `deskwaifu-gui` 标签，绑定 [Containerfile](<../../Containerfile>) 的 `gui-ci` 目标构建出的固定镜像 ID。该镜像额外提供 `python-gobject`、FFmpeg/x265、CJK 字体和 Zstandard。GUI Runner 的容器仅映射供 KWin 截图使用的 DRM 渲染节点，例如 `--device=/dev/dri/renderD128`；运行器账户须能读写该设备。Runner 保持 rootless 非特权容器，普通 `deskwaifu-rust` Runner 不映射该设备。GUI Runner 以 root 运行，并和 Rust Runner 一样把宿主 `/srv/cache/deskwaifu-ci/transfer` 挂到容器的 `/transfer`：`test` 作业要从这里读取 `build` 作业打出的包并 `pacman -U` 安装。
 
-仓库不包含已部署的服务单元或完整运行器配置。线上服务、无根执行、限制、标签映射及上述其他设置均未在此验证。
+两个 Runner 必须位于同一台主机，`/transfer` 是包在两个作业之间的唯一通道。目录按 `<run>-<sha>` 分目录，`build` 写入 `ready.json` 握手文件，`test` 校验后安装；`test` 结束时删除自己的目录，`build` 开头清理 1 天以上的残留。
 
-应用这些限制后，每个容器拥有 8 CPU 的时间配额，不是独占的一组物理核心；内存为 8 GiB，且不允许额外交换空间。限制不是资源预留。四个容器合计内存上限为 32 GiB。此前文档记载 `st` 约有 31 GiB RAM，此处未验证；若属实，在计入其他服务前这些限制就已超配 RAM。并发重型构建可能遇到内存压力或 OOM；监测峰值用量，仅在运维人员批准后调整。
+## 门禁
 
-## 编译缓存卷（现行设计）
+[Rust CI 工作流](../../.gitea/workflows/ci.yml) 只在 PR 上串行运行两段：`build` 编译并打包，`test` 安装该包后运行验收用例。合并到 `main` 后由 [nightly 工作流](../../.gitea/workflows/nightly.yml) 只构建并发布 GitHub 预发布，不再运行安装包验收。评审工作流独立运行。 [测试与门禁](<测试与门禁.md>) · [夜间发布](<发布打包.md#夜间构建>)
 
-宿主目录 `/srv/cache/deskwaifu-ci` 以 `-v /srv/cache/deskwaifu-ci:/cache` 挂入每个 CI 容器，容器内按消费者分两套 ccache 存储：`/cache/ccache`（普通 CI 任务，root 写入）与 `/cache/ccache-makepkg`（四包发布构建，`dwrel` 构建用户写入）。ccache 以预处理输出与编译器指纹为键、并发安全，同输入同输出（位级一致），不改变测试语义或包字节可复现性。每个存储 `CCACHE_MAXSIZE=8G`，超限自动 LRU 清理；运维可在运行器空闲时整体清空该宿主目录。缓存卷缺失或 `workflow_dispatch` 选择干净构建时，所有入口自动回退到无缓存构建（`CCACHE_DISABLE=1` 或不下发 launcher），不回写缓存。
+- `build` 按当前 commit 归档源码，以固定的 `builder` 账户运行 makepkg。配方通过 `cargo build --workspace --frozen --release` 构建宿主、GPUI 面板和默认启用 `kwin-cursor`、`native` 的 `terminal` 插件。作业验证单一 `deskwaifu-bin` 安装包及校验和，并把包写入 `/transfer/<run>-<sha>/`。构建日志随 artifact `ci-build` 上传。
+- `test` 在 GUI Runner 上校验 `/transfer` 握手，安装包并记录安装过程，再运行 `tests/acceptance` 中注册的用例。当前只有「无守护进程下开关控制面板」一个用例，需要 DRM 渲染节点。`nightly` 不经过 `/transfer`，包只用于上传。
+- 镜像构建通过 `cargo vendor --locked` 收集依赖。`build` 只读取镜像内的 Cargo 源。锁文件新增或更新外部依赖时，先用对应代码重建镜像并更换 Runner 镜像 ID。
+- 缓存使用 runner 已挂载的 `/cache`。Rust 检查使用 `/cache/sccache-rust-test`，Arch CI 打包使用 `/cache/sccache-rust-package`，各限 4 GiB。每个目录同时只运行一个 sccache 服务，抢锁失败或缓存不可用时直接编译。构建日志包含缓存命中统计。
+- 正式 Release 使用独立的隔离构建流程，禁用 CI 共享缓存。详见[打包说明](../../packaging/release/README.md)。
 
-## 仓库可证实的行为
+## 运维边界
 
-[`.gitea/workflows/ci.yml`](../../.gitea/workflows/ci.yml) 选择 `deskwaifu-arch`，并在注释中要求使用镜像 ID 固定的镜像及 `force_pull: false`；它不配置运行器。主构建、渲染目标变体、sanitizer 和故障植入构建显式使用 24 路，包构建设置 `CMAKE_BUILD_PARALLEL_LEVEL=24`。不要从 `nproc` 推导编译并行度：此任务数有意超过预期的 8 CPU 配额。测试目录的 GCC Release 编译使用较积极的 GCC 垃圾回收参数，降低多个编译器的合计内存；大型 `main-window-transform-test` 进一步收紧回收并关闭宏展开诊断跟踪（编译错误仍报告，但不展开宏来源链）。这不降低优化级别、不改变生产目标编译参数或全局并发。
+备份配置，确认无活跃任务后，仅重启 `deskwaifu-ci-runner.service`。保持评审服务、CPU/内存、容量与卷挂载设置。
 
-CI 编译通过 `CMAKE_<LANG>_COMPILER_LAUNCHER=ccache` 复用宿主机持久缓存；`check_dependencies.py` 所有权检查仍包在缓存外侧，每次编译都执行。四包构建由 `scripts/release-build.sh` 在 `/etc/makepkg.conf.d` 下发缓存配置，仅在挂载存在且未选择干净构建时启用。镜像预装 `ccache`，工作流不得在任务内临时安装软件包。`workflow_dispatch` 的 `clean` 输入（布尔，默认关闭）请求干净构建：本次任务不使用也不回写缓存，不清空共享缓存（避免影响并发任务）。
-
-[`scripts/rebuild-ci-image.sh`](../../scripts/rebuild-ci-image.sh) 从 `Containerfile` 构建 `ci` 目标，检查镜像并私下传输到 `${DESKWAIFU_RUNNER_HOST:-st}`。镜像包含专有依赖，必须保持私有。脚本检查目标主机存在该镜像 ID，并打印 `deskwaifu-arch:docker://sha256:...` 标签；它不更新运行器配置或重启服务。更新运行器时，手动应用该标签并设置 `force_pull: false`。
-
-## 隔离与线上验证
-
-任务必须保持独立工作区、进程命名空间及运行时目录。运行器不对宿主挂载做白名单限制（`valid_volumes: "**"`），因此工作流自带的挂载不会被裁剪；仍不应随意添加共享可写构建目录、主机桌面/音频套接字等会破坏逐项 HOME/XDG/D-Bus 隔离的挂载。编译缓存卷只存放编译器缓存（无源码、无工作区数据、无凭据），不进入测试运行时环境。
-
-CI 隔离检查只验证 `/var/run/docker.sock` 不是套接字。[`scripts/test-environment.py`](../../scripts/test-environment.py) 为其启动的测试创建私有运行时目录和 D-Bus 会话；它不是网络/文件系统安全沙箱。这些检查不证明容器工作区、挂载、网络或 PID 隔离。必须针对线上运行器及容器验证这些属性。
-
-更改线上运行器之前，备份配置并等待运行中的任务结束。评审工作流选择不同的 `opencode-review` 标签；这不证明其部署服务独立。重启前确认服务边界，仅重启 DeskWaifu CI 运行器，不重启评审运行器。应用更改后，检查服务健康、实际镜像 ID 和隔离设置，以及新建容器的 CPU 和内存 cgroup 限制。
-
-## 需求验收与证据边界
-
-- 仓库侧核对标签、固定镜像要求、显式构建并行度和镜像脚本职责；不得把镜像传输成功等同于运行器配置已更新。
-- 运维验收须另行检查线上服务边界、无根执行、实际隔离及新容器 cgroup 限制，并遵循备份、等待任务完成和批准流程。
-- 上述部署状态、主机内存及隔离在本文中仍属未线上验证，不因文档迁移而变为已验证事实。
+固定镜像检查通过、私下传输成功、runner 服务健康、本地容器门禁通过和远端 Actions 运行通过是不同证据，必须分别报告。

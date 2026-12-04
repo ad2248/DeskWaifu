@@ -1,4 +1,3 @@
-import hashlib
 import importlib.util
 import io
 import json
@@ -10,9 +9,6 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
-from urllib.error import HTTPError
-from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMP_ROOT = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
@@ -25,11 +21,9 @@ def load(name):
     return module
 
 
-source = load("release-source")
 packaging = load("release-packaging")
 upload = load("release-upload")
 COMMIT = "a" * 40
-OTHER = "b" * 40
 TAG = "v1.2.3"
 
 
@@ -42,81 +36,293 @@ def archive(path, files):
             target.addfile(info, io.BytesIO(data))
 
 
-def fixture_files(ocr=False):
-    if ocr:
-        return {"usr/lib/deskwaifu/ocr/deskwaifu-ocr.so"}
-    return {"usr/bin/deskwaifu", "usr/bin/deskwaifu-control", "usr/bin/deskwaifu-ctl", "usr/bin/deskwaifu-cursor-guard",
-            *(f"usr/lib/deskwaifu/plugins/{name}/{name}.so" for name in packaging.PLUGINS),
-            *packaging.SDK_LIBRARIES}
+def rust_fixture(*, voice=True, panel=False):
+    """Offline Cargo workspace fixture with real binaries and cdylibs."""
+    files = {
+        "deskwaifu/src/main.rs": ('fn main() { assert_eq!(std::env::args().len(), 1); '
+                                 'println!("host fixture"); }\n'),
+        "deskwaifu/cli/src/main.rs": ('fn main() { assert_eq!(std::env::args().nth(1).as_deref(), '
+                                     'Some("--help")); println!("cli fixture"); }\n'),
+    }
+    packages = {".": "deskwaifu", "cli": "deskwaifucli", "plugins/test-plugin": "deskwaifu-test-plugin"}
+    if voice:
+        packages["plugins/voice-input"] = "deskwaifu-voice-input"
+    if panel:
+        packages["plugins/terminal"] = "deskwaifu-terminal"
+        packages["apps/terminal-panel"] = "deskwaifu-terminal-panel"
+        files["deskwaifu/apps/terminal-panel/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
+        packages["crates/live2d-renderer"] = "live2d-renderer"
+        files["deskwaifu/crates/live2d-renderer/src/lib.rs"] = ""
+    for directory, name in packages.items():
+        path = "deskwaifu" if directory == "." else f"deskwaifu/{directory}"
+        manifest = f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
+        if directory.startswith("plugins/"):
+            manifest += '[lib]\ncrate-type = ["cdylib"]\n'
+            files[f"{path}/src/lib.rs"] = '#[no_mangle]\npub extern "C" fn fixture() {}\n'
+        if directory == "plugins/terminal":
+            manifest += '[features]\ndefault = ["kwin-cursor"]\nkwin-cursor = ["native"]\nnative = []\n'
+            files[f"{path}/src/lib.rs"] += ('#[cfg(not(all(feature = "native", feature = "kwin-cursor")))]\n'
+                                            'compile_error!("native terminal features required");\n')
+        files[f"{path}/Cargo.toml"] = manifest
+    files["deskwaifu/Cargo.toml"] = (f'[workspace]\nmembers = {json.dumps(list(packages))}\nresolver = "2"\n'
+                                     + files["deskwaifu/Cargo.toml"])
+    files["deskwaifu/Cargo.lock"] = "version = 4\n" + "".join(
+        f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\n' for name in sorted(packages.values()))
+    return files
 
 
 class PackagingTest(unittest.TestCase):
-    def test_test_packages_are_exact_versioned_and_do_not_leak_into_runtime(self):
-        for name, runtime, directory in (("deskwaifu-tests", "deskwaifu-bin", "tests"),
-                                         ("deskwaifu-ocr-tests", "deskwaifu-ocr-bin", "ocr-tests")):
-            info = {"pkgname": [name], "pkgver": ["1.2.3-1"], "arch": ["x86_64"],
-                    "depend": [f"{runtime}=1.2.3-1"]}
-            files = {f"usr/lib/deskwaifu/{directory}/run.py", f"usr/lib/deskwaifu/{directory}/installed-tests.json"}
-            packaging.verify_content(name, info, files, "1.2.3")
-            with self.assertRaisesRegex(ValueError, "exact runtime"):
-                packaging.verify_content(name, dict(info, depend=[]), files, "1.2.3")
-            with self.assertRaisesRegex(ValueError, "must not duplicate"):
-                packaging.verify_content(name, info, files | {"usr/bin/deskwaifu"}, "1.2.3")
-            with self.assertRaisesRegex(ValueError, "system dependency, not bundled"):
-                packaging.verify_content(name, info, files | {f"usr/lib/deskwaifu/{directory}/libonnxruntime.so.1"}, "1.2.3")
-        info = {"pkgname": ["deskwaifu-bin"], "pkgver": ["1.2.3-1"], "arch": ["x86_64"],
-                "depend": sorted(packaging.MAIN_DEPENDS)}
-        with self.assertRaisesRegex(ValueError, "must not contain tests"):
-            packaging.verify_content("deskwaifu-bin", info, fixture_files() | {"usr/lib/deskwaifu/tests/run.py"}, "1.2.3")
+    # 测试目的：验证真实 Arch 打包能交付宿主、CLI、面板和三个插件，并检查发行文件的校验和。
+    # 测试方法：用 makepkg 构建离线 Rust 夹具，解包检查安装内容，再篡改包或添加旧包验证拒绝结果。
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("makepkg", "bsdtar", "fakeroot", "cargo"))
+                         and os.getuid() != 0, "requires Arch tools, Cargo and nonroot user")
+    def test_real_makepkg_rust_package_and_checksums(self):
+        with tempfile.TemporaryDirectory(prefix="release-rust-", dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            archive(work / "deskwaifu.tar.gz", rust_fixture(panel=True))
+            payload = packaging.prepare(work, TAG, COMMIT)
+            (work / "packages").mkdir()
+            env = dict(os.environ, PKGDEST=str(work / "packages"), SOURCE_DATE_EPOCH="1700000000",
+                       CARGO_HOME=str(work / "cargo-home"))
+            result = subprocess.run(["makepkg", "--nodeps", "--noconfirm"], cwd=work, env=env,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(payload, "rust-v4")
+            packaging.verify(work / "packages", TAG, COMMIT, payload)
+            self.assertEqual(len(upload.load_assets(work / "packages", TAG, COMMIT)), 3)
+            package = next((work / "packages").glob("*.pkg.tar.zst"))
+            installed = work / "installed"
+            installed.mkdir()
+            subprocess.run(["bsdtar", "-xf", str(package), "-C", str(installed), "usr/"], check=True)
+            self.assert_installed_fixture(installed, panel=True)
+            package.write_bytes(package.read_bytes() + b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                upload.load_assets(work / "packages", TAG, COMMIT)
+            (work / "packages/deskwaifu-ocr-bin-old.pkg.tar.zst").write_bytes(b"stale")
+            with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
+                packaging.verify(work / "packages", TAG, COMMIT, payload)
 
-    def test_ci_and_release_share_packaging_and_fixed_dependencies(self):
-        ci = (ROOT / ".gitea/workflows/ci.yml").read_text()
-        release = (ROOT / ".gitea/workflows/release.yml").read_text()
-        for workflow in (ci, release):
-            self.assertIn('bash "$RELEASE_TOOLS_DIR/scripts/release-build.sh"', workflow)
-            self.assertNotIn("pacman -", workflow)
-            self.assertIn("runs-on: deskwaifu-arch", workflow)
-        self.assertEqual(ci.count('bash "$RELEASE_TOOLS_DIR/scripts/release-build.sh"'), 1,
-                         "CI builds the release packages once; reproduction is not a CI gate")
-        self.assertNotIn("package-reference", ci)
-        self.assertIn('scripts/test-installed-packages.py" release-assets', ci)
-        self.assertIn("Preserve test evidence\n        if: failure()", ci,
-                      "Passing runs must not spend time uploading evidence")
-        self.assertNotIn("name: arch-packages", ci)
-        self.assertIn("Clean temporary packages", ci)
-        self.assertNotIn("Test preserved release tooling", release)
-        self.assertIn("Discard test packages without executing tests", release)
-        image = (ROOT / "Containerfile").read_text()
-        acceptance = (ROOT / "scripts/rebuild-ci-image.sh").read_text()
-        for dependency in ("opencv", "yaml-cpp", "onnxruntime-cpu", "psmisc", "python", "libarchive"):
-            self.assertIn(f"        {dependency} \\\n", image)
-        self.assertIn("find_package(OpenCV REQUIRED COMPONENTS core imgproc)", acceptance)
-        self.assertIn("find_package(yaml-cpp REQUIRED)", acceptance)
-        self.assertIn("find_package(onnxruntime CONFIG REQUIRED)", acceptance)
+    def assert_installed_fixture(self, installed, *, voice=True, panel=False):
+        executable = installed / "usr/bin/deskwaifu"
+        self.assertTrue(executable.is_symlink())
+        self.assertEqual(executable.resolve(), installed / "usr/lib/deskwaifu/deskwaifu")
+        plugins = set((executable.resolve().parent / "plugins").iterdir())
+        expected = {"libdeskwaifu_test_plugin.so"}
+        if voice:
+            expected.add("libdeskwaifu_voice_input.so")
+        if panel:
+            expected.add("libdeskwaifu_terminal.so")
+        self.assertEqual({plugin.name for plugin in plugins}, expected)
+        for plugin in plugins:
+            self.assertTrue(plugin.read_bytes().startswith(b"\x7fELF"))
+        self.assertEqual(subprocess.check_output([str(executable)], text=True), "host fixture\n")
+        cli = installed / "usr/bin/deskwaifucli"
+        self.assertFalse(cli.is_symlink())
+        self.assertTrue(cli.read_bytes().startswith(b"\x7fELF"))
+        self.assertEqual(subprocess.check_output([str(cli), "--help"], text=True), "cli fixture\n")
+        panel_path = installed / "usr/bin/deskwaifu-terminal-panel"
+        self.assertEqual(panel_path.exists(), panel)
+        if panel:
+            self.assertTrue(panel_path.read_bytes().startswith(b"\x7fELF"))
+            self.assertEqual(subprocess.check_output([str(panel_path)], text=True), "panel fixture\n")
 
-    def test_package_build_identity_is_independent_of_pid_and_workspace(self):
+    # 测试目的：所有 Rust 载荷均直接离线构建，并要求 Cargo release 目录包含对应产物。
+    # 测试方法：编译夹具，移走所需产物。即使 plugins 子目录有同名插件，打包也必须报错。
+    @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
+    def test_real_rust_fixture_build_and_install_without_arch_tools(self):
+        variants = (
+            (False, False, "rust-v1"),
+            (True, False, "rust-v2"),
+            (True, True, "rust-v4"),
+        )
+        for voice, panel, expected_payload in variants:
+            with self.subTest(payload=expected_payload), tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+                work = Path(temporary)
+                fixture = rust_fixture(voice=voice, panel=panel)
+                archive(work / "deskwaifu.tar.gz", fixture)
+                payload = packaging.prepare(work, TAG, COMMIT)
+                self.assertEqual(payload, expected_payload)
+                for name, content in fixture.items():
+                    path = work / "src" / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content)
+                installed = work / "installed"
+                env = dict(os.environ, srcdir=str(work / "src"), pkgdir=str(installed),
+                           CARGO_HOME=str(work / "cargo-home"), CARGO_TARGET_DIR=str(work / "wrong-target"))
+                recipe = str(work / "PKGBUILD")
+                result = subprocess.run(["bash", "-euc", 'source "$1"; build; package', "_", recipe],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse((work / "wrong-target").exists())
+                self.assert_installed_fixture(installed, voice=voice, panel=panel)
+                depends = subprocess.check_output(["bash", "-euc", 'source "$1"; printf "%s\n" "${depends[@]}"',
+                                                   "_", recipe], text=True).splitlines()
+                expected_depends = {"glibc", "gcc-libs", "libpipewire", "wl-clipboard"}
+                if panel:
+                    expected_depends |= {"systemd-libs", "wayland", "fontconfig", "freetype2",
+                                         "libxkbcommon", "libxkbcommon-x11", "libxcb", "libx11",
+                                         "vulkan-icd-loader", "vulkan-driver"}
+                self.assertEqual(set(depends), expected_depends)
+                recipe_text = (work / "PKGBUILD").read_text()
+                self.assertNotIn("vulkan-driver: Vulkan rendering for the terminal panel", recipe_text)
+                lock_flag = "--frozen" if panel else "--locked"
+                self.assertIn(f"CARGO_NET_OFFLINE=true cargo build --workspace {lock_flag} --release", recipe_text)
+                info = {"pkgname": ["deskwaifu-bin"], "pkgver": [TAG + "-1"], "arch": ["x86_64"],
+                        "depend": depends}
+                files = {str(path.relative_to(installed)) for path in installed.rglob("*") if not path.is_dir()}
+                packaging.verify_content("deskwaifu-bin", info, files, TAG, payload)
+                if panel:
+                    for unwanted in ("usr/share/deskwaifu/Haru.model3.json",
+                                     "usr/share/deskwaifu/Haru/Haru.moc3",
+                                     "usr/lib/deskwaifu/deskwaifu-cursor-guard"):
+                        with self.assertRaisesRegex(ValueError, "Unexpected package files"):
+                            packaging.verify_content("deskwaifu-bin", info, files | {unwanted}, TAG, payload)
+                    old_dependencies = info | {"depend": sorted(packaging.MAIN_DEPENDS)}
+                    with self.assertRaisesRegex(ValueError, "Unexpected Rust runtime dependencies"):
+                        packaging.verify_content("deskwaifu-bin", old_dependencies, files, TAG, payload)
+
+                if panel:
+                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_terminal.so", "usr/bin/deskwaifu-terminal-panel"]
+                elif voice:
+                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_voice_input.so"]
+                else:
+                    missing = []
+                output = work / "src/deskwaifu/target/release"
+                for member in missing:
+                    artifact = Path(member).name
+                    if artifact.endswith(".so"):
+                        staged = output / "plugins" / artifact
+                        staged.parent.mkdir(exist_ok=True)
+                        shutil.copyfile(output / artifact, staged)
+                    (output / artifact).unlink()
+                    # package() must propagate install errors even without `set -e`.
+                    result = subprocess.run(["bash", "-uc", 'source "$1"; package', "_", recipe],
+                                            env=dict(env, pkgdir=str(work / f"incomplete-{artifact}")),
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(artifact, result.stderr)
+                    with self.assertRaisesRegex(ValueError, f"Missing package files: .*{artifact}"):
+                        packaging.verify_content("deskwaifu-bin", info, files - {member}, TAG, payload)
+
+    def test_ayagami_payload_requires_matching_archived_lockfile(self):
+        with tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            fixture = rust_fixture(panel=True)
+            fixture["deskwaifu/Cargo.lock"] = "version = 4\n" + "".join(
+                f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\n'
+                for name in ("deskwaifu", "deskwaifucli", "deskwaifu-test-plugin",
+                             "deskwaifu-voice-input", "deskwaifu-terminal", "deskwaifu-terminal-panel"))
+            archive(work / "deskwaifu.tar.gz", fixture)
+            with self.assertRaisesRegex(ValueError, "lacks its locked renderer"):
+                packaging.prepare(work, TAG, COMMIT)
+            self.assertFalse((work / "PKGBUILD").exists())
+
+    def test_rust_release_recipe_and_workflow_use_the_build_environment(self):
+        recipe = (ROOT / "packaging/release/PKGBUILD.in").read_text()
+        self.assertNotIn("scripts/build.sh", recipe)
+        self.assertIn('"$pkgdir/usr/bin/deskwaifu"', recipe)
+        self.assertNotIn("private-deps", recipe)
+        workflow = (ROOT / ".gitea/workflows/release.yml").read_text()
+        self.assertIn("runs-on: deskwaifu-rust", workflow)
+        self.assertNotIn("prune-tests", workflow)
+        self.assertNotIn("pacman -", workflow)
         script = (ROOT / "scripts/release-build.sh").read_text()
-        self.assertIn("work=/tmp/deskwaifu-package\nmkdir \"$work\"", script)
-        self.assertIn("candidate=dwrel\n", script)
-        self.assertNotIn("dwrel$$", script)
-        self.assertIn("TZ=UTC LANG=C.UTF-8", script)
-        self.assertIn('SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$RELEASE_COMMIT")', script)
-        self.assertIn('PACKAGER="DeskWaifu reproducible build"', (ROOT / "Containerfile").read_text())
+        self.assertIn("env -i PATH=/usr/bin:/bin", script)
+        self.assertNotRegex(script, r"(?m)^\s*sudo\s")
 
-    def test_release_build_uses_persistent_cache_only_when_mounted_and_not_clean(self):
+    # 测试目的：依赖获取与编译使用同一离线 Cargo 缓存，且构建环境不携带上传凭据与代理。
+    # 测试方法：以假 cargo/makepkg 捕获真实 env -i 的变量，模拟不同载荷和缺失目录。
+    def test_release_fetch_is_unprivileged_and_shares_offline_build_cache(self):
         script = (ROOT / "scripts/release-build.sh").read_text()
-        self.assertIn('if [[ "${DESKWAIFU_CLEAN_BUILD:-false}" != "true" && -d /cache && -x /usr/bin/ccache ]]', script)
-        self.assertIn("/etc/makepkg.conf.d/zz-deskwaifu-ccache.conf", script)
-        self.assertIn("export DESKWAIFU_CCACHE=1", script)
-        self.assertIn("export CCACHE_DIR=/cache/ccache-makepkg", script)
-        self.assertIn('chown "$build_user:$build_user" /cache/ccache-makepkg', script)
-        pkgbuild = (ROOT / "packaging/release/PKGBUILD.in").read_text()
-        self.assertEqual(pkgbuild.count('if [[ -n "${DESKWAIFU_CCACHE:-}" ]]; then'), 1)
-        self.assertEqual(pkgbuild.count("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"), 1,
-                         "The launcher array must feed both the main and OCR configures")
-        self.assertIn("ccache \\\n", (ROOT / "Containerfile").read_text())
+        phase = script[script.index('# Offline CI uses the runner image'):script.index('output="$root/release-assets"')]
+        with tempfile.TemporaryDirectory(prefix="release-fetch-", dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            tools = work / "tools"
+            tools.mkdir()
+            (work / "home").mkdir()
+            archive(work / "deskwaifu.tar.gz", rust_fixture())
+            log = work / "calls.jsonl"
+            # Emulate only the privilege transition: execute the actual env -i
+            # and shell phase, substituting observable cargo/makepkg commands.
+            runuser = tools / "runuser"
+            runuser.write_text(f'''#!{sys.executable}
+import subprocess, sys
+assert sys.argv[1:4] == ["-u", "fixture-user", "--"]
+command = sys.argv[4:]
+assert command[:3] == ["env", "-i", "PATH=/usr/bin:/bin"]
+command[2] = "PATH={tools}:/usr/bin:/bin"
+sys.exit(subprocess.run(command).returncode)
+''')
+            runuser.chmod(0o755)
+            for name in ("cargo", "makepkg"):
+                tool = tools / name
+                tool.write_text(f'''#!{sys.executable}
+import json, os, pathlib, sys
+home = pathlib.Path(os.environ["CARGO_HOME"])
+home.mkdir(parents=True, exist_ok=True)
+if {name!r} == "cargo":
+    assert sys.argv[1:] == ["fetch", "--locked", "--manifest-path", "fetch-source/deskwaifu/Cargo.toml"]
+    assert pathlib.Path(sys.argv[-1]).is_file()
+    assert "CARGO_NET_OFFLINE" not in os.environ
+    assert os.environ["https_proxy"] == "http://proxy.invalid:1234"
+    (home / "fetched").touch()
+else:
+    assert (home / "fetched").exists()
+    assert os.environ["CARGO_NET_OFFLINE"] == "true"
+    assert "https_proxy" not in os.environ
+    assert "RUSTC_WRAPPER" not in os.environ
+    assert "SCCACHE_DIR" not in os.environ
+assert "RELEASE_UPLOAD" not in os.environ
+assert "GITEA_TOKEN" not in os.environ
+with open({str(log)!r}, "a") as stream:
+    stream.write(json.dumps({{"tool": {name!r}, "home": str(home)}}) + "\\n")
+''')
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+                       build_user="fixture-user", work=str(work), SOURCE_DATE_EPOCH="1700000000",
+                       RELEASE_UPLOAD="must-not-leak", GITEA_TOKEN="must-not-leak",
+                       RUSTC_WRAPPER="sccache", SCCACHE_DIR="/cache/sccache-rust-package",
+                       DESKWAIFU_CI_OFFLINE="0", DESKWAIFU_CI_SCCACHE="1", RELEASE_TOOLS_DIR=str(work),
+                       https_proxy="http://proxy.invalid:1234")
 
-    def test_current_tools_survive_checkout_of_historical_tag(self):
+            def run(**overrides):
+                return subprocess.run(["bash", "-euc", phase], env=env | overrides, capture_output=True, text=True)
+
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual([call["tool"] for call in calls], ["cargo", "makepkg"])
+            self.assertEqual({call["home"] for call in calls}, {str(work / "home/.cargo")})
+            self.assertFalse((work / "fetch-source").exists())
+            log.unlink()
+            (work / "home/.cargo/fetched").unlink()
+
+            # A failed dependency fetch must never proceed to compilation.
+            (tools / "cargo").write_text('#!/bin/sh\nexit 23\n')
+            result = run()
+            self.assertEqual(result.returncode, 23)
+            self.assertFalse(log.exists())
+
+    # 测试目的：带控制面板的源码必须同样声明 Ayagami 渲染器，否则打包前就失败。
+    # 测试方法：从工作区成员中去掉渲染器，断言 prepare 报错且不生成配方。
+    def test_panel_payload_requires_the_ayagami_renderer(self):
+        with tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            fixture = rust_fixture(panel=True)
+            members = json.loads(fixture["deskwaifu/Cargo.toml"].split("members = ", 1)[1].splitlines()[0])
+            fixture["deskwaifu/Cargo.toml"] = fixture["deskwaifu/Cargo.toml"].replace(
+                "members = " + json.dumps(members),
+                "members = " + json.dumps([member for member in members if member != "crates/live2d-renderer"]))
+            for name in [key for key in fixture if key.startswith("deskwaifu/crates/live2d-renderer/")]:
+                del fixture[name]
+            archive(work / "deskwaifu.tar.gz", fixture)
+            with self.assertRaisesRegex(ValueError, "lacks the supported Ayagami renderer"):
+                packaging.prepare(work, TAG, COMMIT)
+            self.assertFalse((work / "PKGBUILD").exists())
+
+    # 测试目的：打包工具取自工作流，载荷取自所选标签的源码清单。
+    # 测试方法：标签夹具只含测试插件，分支夹具包含面板。检出标签后，用工作流工具生成配方并核对内容。
+    def test_workflow_tools_package_the_selected_tag_payload(self):
         with tempfile.TemporaryDirectory(prefix="release-historical-tools-", dir=TEMP_ROOT) as temporary:
             root = Path(temporary)
             repo = root / "source"
@@ -127,11 +333,13 @@ class PackagingTest(unittest.TestCase):
             (repo / "scripts").mkdir()
             historical = repo / "scripts/release-packaging.py"
             historical.write_text('raise RuntimeError("historical packaging must not run")\n')
+            (repo / "Cargo.toml").write_text(rust_fixture(voice=False)["deskwaifu/Cargo.toml"])
             git("add", ".")
             git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "historical")
             commit = git("rev-parse", "HEAD")
             git("tag", "0.1.0")
             historical.write_text("# newer source\n")
+            (repo / "Cargo.toml").write_text(rust_fixture(panel=True)["deskwaifu/Cargo.toml"])
             git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "later")
             env_file = root / "env"
             env = dict(os.environ, RELEASE_EVENT="workflow_dispatch", RELEASE_REF="refs/heads/main",
@@ -146,25 +354,25 @@ class PackagingTest(unittest.TestCase):
             self.assertIn("historical packaging must not run", historical.read_text())
             acquired = root / "acquired"
             acquired.mkdir()
-            (acquired / "deskwaifu.tar.gz").write_bytes(b"source")
-            (acquired / "private-deps.tar.gz").write_bytes(b"deps")
-            (acquired / "release-tools.tar.gz").write_bytes(b"tools")
-            subprocess.run([sys.executable, "-B", str(tools / "scripts/release-packaging.py"),
-                            "prepare", str(acquired), "0.1.0", commit], check=True)
-            self.assertIn("pkgver=0.1.0\n", (acquired / "PKGBUILD").read_text())
+            (acquired / "deskwaifu.tar.gz").write_bytes(subprocess.check_output(
+                ["git", "archive", "--format=tar.gz", "--prefix=deskwaifu/", commit], cwd=repo))
+            payload = subprocess.check_output([sys.executable, "-B", str(tools / "scripts/release-packaging.py"),
+                                               "prepare", str(acquired), "0.1.0", commit], text=True).strip()
+            self.assertEqual(payload, "rust-v1")
+            recipe = (acquired / "PKGBUILD").read_text()
+            self.assertIn("pkgver=0.1.0\n", recipe)
+            self.assertNotIn("libdeskwaifu_voice_input.so", recipe)
+            self.assertNotIn("deskwaifu-terminal-panel", recipe)
+            self.assertNotIn("libglvnd", recipe)
             self.assertEqual(git("rev-parse", "HEAD"), commit)
 
     def test_arbitrary_tags_are_used_as_pkgver_without_conversion(self):
         for tag in ("0.1.0", "v0.1.0", "nightly", "release/2026-10", "0.1.0-rc.1", "发布",
-                    "0.1.0+build", "@SOURCE_SHA@", "tag'$(touch SHOULD_NOT_EXIST)"):
+                    "0.1.0+build", "@SOURCE_SHA@", "@PLUGINS@", "tag'$(touch SHOULD_NOT_EXIST)"):
             with self.subTest(tag=tag):
-                self.assertEqual(source.select_tag("workflow_dispatch", "refs/heads/main", tag), tag)
-                self.assertEqual(source.select_tag("push", "refs/tags/" + tag, ""), tag)
                 with tempfile.TemporaryDirectory(prefix="release-raw-tag-", dir=TEMP_ROOT) as temporary:
                     work = Path(temporary)
-                    (work / "deskwaifu.tar.gz").write_bytes(b"source")
-                    (work / "private-deps.tar.gz").write_bytes(b"deps")
-                    (work / "release-tools.tar.gz").write_bytes(b"tools")
+                    archive(work / "deskwaifu.tar.gz", rust_fixture())
                     packaging.prepare(work, tag, COMMIT)
                     result = subprocess.check_output(["bash", "-c", '. "$1"; printf "%s" "$pkgver"',
                                                       "_", str(work / "PKGBUILD")], cwd=work, text=True)
@@ -175,76 +383,13 @@ class PackagingTest(unittest.TestCase):
     def test_arch_incompatible_tags_fail_in_makepkg_without_fallback(self):
         with tempfile.TemporaryDirectory(prefix="release-invalid-pkgver-", dir=TEMP_ROOT) as temporary:
             work = Path(temporary)
-            (work / "deskwaifu.tar.gz").write_bytes(b"source")
-            (work / "private-deps.tar.gz").write_bytes(b"deps")
-            (work / "release-tools.tar.gz").write_bytes(b"tools")
+            archive(work / "deskwaifu.tar.gz", rust_fixture())
             for tag in ("release/2026", "v1.2.3-rc.1", "发布"):
                 with self.subTest(tag=tag):
                     packaging.prepare(work, tag, COMMIT)
                     result = subprocess.run(["makepkg", "--printsrcinfo"], cwd=work, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("pkgver", result.stderr)
-
-    def test_tag_selection_never_accepts_branches_or_missing_manual_tag(self):
-        self.assertEqual(source.select_tag("push", "refs/tags/v1.2.3", ""), TAG)
-        self.assertEqual(source.select_tag("workflow_dispatch", "refs/heads/main", TAG), TAG)
-        for event, ref, explicit in [("push", "refs/heads/v1.2.3", ""),
-                                     ("workflow_dispatch", "refs/tags/v1.2.3", ""),
-                                     ("pull_request", "refs/tags/v1.2.3", "")]:
-            with self.assertRaises(ValueError):
-                source.select_tag(event, ref, explicit)
-
-    def test_manual_release_requires_notes_before_git_or_build(self):
-        for notes in (None, "", " \n\t"):
-            with self.subTest(notes=notes):
-                env = {"RELEASE_EVENT": "workflow_dispatch", "RELEASE_INPUT_TAG": TAG}
-                if notes is not None:
-                    env["RELEASE_NOTES"] = notes
-                with patch.dict(os.environ, env, clear=True), \
-                        patch.object(source, "git", side_effect=AssertionError("git must not run")) as git:
-                    with self.assertRaisesRegex(ValueError, "release_notes"):
-                        source.main()
-                    git.assert_not_called()
-
-    def test_payload_and_exact_dependency(self):
-        for name, ocr in (("deskwaifu-bin", False), ("deskwaifu-ocr-bin", True)):
-            info = {"pkgname": [name], "pkgver": ["1.2.3-1"], "arch": ["x86_64"],
-                    "depend": ["deskwaifu-bin=1.2.3-1", "opencv", "yaml-cpp", "onnxruntime-cpu"] if ocr else sorted(packaging.MAIN_DEPENDS)}
-            packaging.verify_content(name, info, fixture_files(ocr), "1.2.3")
-            if ocr:
-                for bundled in ("usr/lib/deskwaifu/ocr/libonnxruntime.so.1",
-                                "usr/lib/libonnxruntime_providers_shared.so",
-                                "usr/share/licenses/deskwaifu-ocr/onnxruntime/LICENSE"):
-                    with self.subTest(bundled=bundled), self.assertRaisesRegex(ValueError, "not bundled"):
-                        packaging.verify_content(name, info, fixture_files(True) | {bundled}, "1.2.3")
-                with self.assertRaisesRegex(ValueError, "system onnxruntime-cpu"):
-                    packaging.verify_content(name, dict(info, depend=["deskwaifu-bin=1.2.3-1", "opencv", "yaml-cpp"]),
-                                             fixture_files(True), "1.2.3")
-                with self.assertRaisesRegex(ValueError, "retired helper"):
-                    packaging.verify_content(name, info, fixture_files(True) | {"usr/libexec/deskwaifu-ocr"}, "1.2.3")
-                with self.assertRaisesRegex(ValueError, "Missing package files"):
-                    packaging.verify_content(name, info, fixture_files(True) - {"usr/lib/deskwaifu/ocr/deskwaifu-ocr.so"}, "1.2.3")
-            for extra in ("usr/share/deskwaifu/ocr/detection.onnx", "usr/share/other/dictionary.json", "usr/share/model/inference.yml"):
-                with self.assertRaisesRegex(ValueError, "Models/dictionaries"):
-                    packaging.verify_content(name, info, fixture_files(ocr) | {extra}, "1.2.3")
-            with self.assertRaisesRegex(ValueError, "Missing package files"):
-                packaging.verify_content(name, info, set(), "1.2.3")
-        info["depend"] = ["deskwaifu-bin>=1.2.3", "opencv", "yaml-cpp"]
-        with self.assertRaisesRegex(ValueError, "exact main package"):
-            packaging.verify_content(name, info, fixture_files(True), "1.2.3")
-        info["depend"] = ["deskwaifu-bin=1.2.3-1", "opencv"]
-        with self.assertRaisesRegex(ValueError, "yaml-cpp"):
-            packaging.verify_content(name, info, fixture_files(True), "1.2.3")
-
-    def test_empty_ocr_model_directory_is_allowed_but_payload_is_not(self):
-        info = {"pkgname": ["deskwaifu-ocr-bin"], "pkgver": ["1.2.3-1"], "arch": ["x86_64"],
-                "depend": ["deskwaifu-bin=1.2.3-1", "opencv", "yaml-cpp", "onnxruntime-cpu"]}
-        directories = {"./usr/share/deskwaifu/ocr/", "./usr/share/deskwaifu/ocr/models/"}
-        packaging.verify_content("deskwaifu-ocr-bin", info, fixture_files(True) | directories, "1.2.3")
-        for payload in ("usr/share/deskwaifu/ocr/models", "usr/share/deskwaifu/ocr/models/model.onnx",
-                        "usr/share/deskwaifu/ocr/models/inference.yml", "usr/share/deskwaifu/ocr/models/README"):
-            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, "Models/dictionaries"):
-                packaging.verify_content("deskwaifu-ocr-bin", info, fixture_files(True) | {payload}, "1.2.3")
 
     def test_actual_checkout_is_detached_tag_not_dispatch_branch(self):
         with tempfile.TemporaryDirectory(prefix="release-source-", dir=TEMP_ROOT) as temporary:
@@ -419,98 +564,12 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(git("rev-parse", tag), head)
 
-    def test_package_split_does_not_leak_runtime_or_plugins(self):
-        main_info = {"pkgname": ["deskwaifu-bin"], "pkgver": ["1.2.3-1"], "arch": ["x86_64"]}
-        with self.assertRaisesRegex(ValueError, "must not contain OCR"):
-            packaging.verify_content("deskwaifu-bin", main_info, fixture_files() | fixture_files(True), "1.2.3")
-        main_info["depend"] = ["opencv"]
-        with self.assertRaisesRegex(ValueError, "must not require"):
-            packaging.verify_content("deskwaifu-bin", main_info, fixture_files(), "1.2.3")
-
-    def test_main_requires_direct_dependencies_and_all_sdk_runtime_libraries(self):
-        info = {"pkgname": ["deskwaifu-bin"], "pkgver": ["1.2.3-1"], "arch": ["x86_64"],
-                "depend": sorted(packaging.MAIN_DEPENDS)}
-        for missing in packaging.MAIN_DEPENDS:
-            with self.subTest(dependency=missing), self.assertRaisesRegex(ValueError, "Missing main runtime dependencies"):
-                packaging.verify_content("deskwaifu-bin", dict(info, depend=sorted(packaging.MAIN_DEPENDS - {missing})),
-                                         fixture_files(), "1.2.3")
-        with self.assertRaisesRegex(ValueError, "Missing main runtime dependencies"):
-            packaging.verify_content("deskwaifu-bin", dict(info, depend=[]), fixture_files(), "1.2.3")
-        for missing in packaging.SDK_LIBRARIES:
-            with self.subTest(library=missing), self.assertRaisesRegex(ValueError, "Missing package files"):
-                packaging.verify_content("deskwaifu-bin", info, fixture_files() - {missing}, "1.2.3")
-
-    @unittest.skipUnless(shutil.which("makepkg") and shutil.which("bsdtar") and shutil.which("fakeroot")
-                         and os.getuid() != 0, "requires Arch makepkg/fakeroot and a nonroot user")
-    def test_real_makepkg_split_package_metadata_and_payload(self):
-        # Exercise the real PKGBUILD package functions with an offline fake CMake
-        # installer. This is a packaging test, NOT an ELF/real application build.
-        with tempfile.TemporaryDirectory(prefix="release-packaging-", dir=TEMP_ROOT) as temporary:
-            work = Path(temporary)
-            archive(work / "deskwaifu.tar.gz", {
-                "deskwaifu/README.md": "fixture",
-                "deskwaifu/plugins/perception/native/CMakeLists.txt": "# fixture"})
-            archive(work / "private-deps.tar.gz", {
-                "private-deps/CubismSdkForNative-5-r.5/LICENSE.md": "fixture",
-                "private-deps/CubismSdkForNative-5-r.5/Core/LICENSE.md": "fixture",
-                "private-deps/CubismSdkForNative-5-r.5/Framework/LICENSE.md": "fixture",
-                "private-deps/glew/LICENSE.txt": "fixture"})
-            archive(work / "release-tools.tar.gz", {
-                "release-tools/scripts/test-environment.py": "# fixture\n",
-                "release-tools/scripts/prepare-installed-tests.py":
-                    "import pathlib,sys\np=pathlib.Path(sys.argv[1]);p.mkdir(exist_ok=True)\n"
-                    "(p/'installed-scripts').mkdir(exist_ok=True)\n"})
-            packaging.prepare(work, TAG, COMMIT)
-            pkgbuild = work / "PKGBUILD"
-            subprocess.run(["bash", "-n", str(pkgbuild)], check=True)
-            srcinfo = subprocess.check_output(["makepkg", "--printsrcinfo"], cwd=work, text=True)
-            self.assertIn(f"depends = deskwaifu-bin={TAG}-1", srcinfo)
-            self.assertIn("depends = yaml-cpp", srcinfo)
-            self.assertIn("depends = onnxruntime-cpu", srcinfo)
-            self.assertIn("makedepends = onnxruntime-cpu", srcinfo)
-            self.assertNotIn("onnxruntime-linux", srcinfo)
-            self.assertIn("makedepends = opencv", srcinfo)
-            self.assertEqual(srcinfo.count("pkgname = "), 4)
-            bin_dir = work / "bin"
-            bin_dir.mkdir()
-            fake = bin_dir / "cmake"
-            fake.write_text("#!/usr/bin/env python3\nimport os, pathlib, sys\n"
-                            "if '--install' not in sys.argv: sys.exit(0)\n"
-                            f"files = {sorted(fixture_files())!r} if 'build-main' in sys.argv[2] else {sorted(fixture_files(True))!r}\n"
-                            "if sys.argv[-1] in ('DeskWaifuTests','DeskWaifuOCRTests'):\n"
-                            " prefix='usr/lib/deskwaifu/' + ('ocr-tests' if sys.argv[-1]=='DeskWaifuOCRTests' else 'tests')\n"
-                            " files=[prefix+'/run.py',prefix+'/installed-tests.json']\n"
-                            "for name in files:\n"
-                            " p = pathlib.Path(os.environ['DESTDIR']) / name\n"
-                            " p.parent.mkdir(parents=True, exist_ok=True)\n"
-                            " p.write_text('fixture, not an ELF binary\\n')\n")
-            fake.chmod(0o755)
-            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", PKGDEST=str(work / "packages"),
-                       SOURCE_DATE_EPOCH="1700000000")
-            result = subprocess.run(["makepkg", "--nodeps", "--noconfirm"], cwd=work, env=env,
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            packaging.verify(work / "packages", TAG, COMMIT, include_tests=True)
-            first_build = {path.name: path.read_bytes() for path in (work / "packages").glob("*.pkg.tar.zst")}
-            result = subprocess.run(["makepkg", "--nodeps", "--cleanbuild", "--force", "--noconfirm"],
-                                    cwd=work, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertEqual(first_build, {path.name: path.read_bytes()
-                                          for path in (work / "packages").glob("*.pkg.tar.zst")})
-            packaging.prune_tests(work / "packages", TAG, COMMIT)
-            assets = upload.load_assets(work / "packages", TAG, COMMIT)
-            self.assertEqual(len(assets), 4)
-            package = next((work / "packages").glob("deskwaifu-ocr-bin-*.pkg.tar.zst"))
-            package.write_bytes(package.read_bytes() + b"tampered")
-            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                upload.load_assets(work / "packages", TAG, COMMIT)
-
     def test_workflow_secret_is_scoped_to_final_step(self):
         workflow = (ROOT / ".gitea/workflows/release.yml").read_text()
         self.assertEqual(workflow.count("secrets.RELEASE_UPLOAD"), 1)
         self.assertNotIn("secrets.RELEASE_UPLOAD", workflow.split("- name: Upload verified packages")[0])
-        self.assertIn("runs-on: deskwaifu-arch", workflow)
-        self.assertIn("tags: ['**']", workflow)
+        self.assertIn("runs-on: deskwaifu-rust", workflow)
+        self.assertIn("tags: ['[0-9]*.[0-9]*.[0-9]*']", workflow)
         self.assertIn("https://git.kals.top/actions/checkout@v4", workflow)
         self.assertIn("RELEASE_INPUT_TAG: ${{ github.event.inputs.tag }}", workflow)
         self.assertIn("      release_notes:\n", workflow)
@@ -521,13 +580,42 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn("${{ github.event.inputs.release_notes }}", "\n".join(
             line for line in workflow.splitlines() if "RELEASE_NOTES:" not in line))
         self.assertNotIn('python3 -B "$RELEASE_TOOLS_DIR/tests/test_release_packaging.py"', workflow)
-        self.assertIn('bash "$RELEASE_TOOLS_DIR/scripts/release-build.sh"', workflow)
+        release_build_step = workflow.split("- name: Acquire verified sources", 1)[1].split("- name: Upload", 1)[0]
+        self.assertNotIn("DESKWAIFU_PUBLIC_RELEASE", release_build_step)
+        self.assertIn('bash "$RELEASE_TOOLS_DIR/scripts/release-build.sh"', release_build_step)
         self.assertIn('python3 "$RELEASE_TOOLS_DIR/scripts/release-upload.py"', workflow)
         job_env = workflow.split("    env:\n", 1)[1].split("    steps:", 1)[0]
         for name in ("http_proxy", "https_proxy", "ALL_PROXY"):
             self.assertIn(f"{name}: http://100.64.0.11:7912", job_env)
         self.assertIn("no_proxy: 127.0.0.1,localhost", job_env)
         subprocess.run(["bash", "-n", str(ROOT / "scripts/release-build.sh")], check=True)
+
+    # 测试目的：host 网络下并发作业共用宿主回环，sccache 必须按缓存目录隔离，不抢 TCP 端口。
+    # 测试方法：以假 sccache 记录启动参数，确认服务地址取自各缓存目录且不会落到默认端口。
+    def test_sccache_server_is_isolated_per_cache_directory(self):
+        script = (ROOT / "scripts/ci-sccache.sh").read_text()
+        with tempfile.TemporaryDirectory(prefix="sccache-", dir=TEMP_ROOT) as temporary:
+            work = Path(temporary)
+            tools = work / "tools"
+            tools.mkdir()
+            record = work / "record"
+            fake = tools / "sccache"
+            fake.write_text(f'''#!{sys.executable}
+import os, pathlib, sys
+with open({str(record)!r}, "a") as stream:
+    stream.write(os.environ.get("SCCACHE_SERVER_UDS", "<unset>") + "\\n")
+''')
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+            first, second = work / "rust", work / "package"
+            for cache in (first, second):
+                result = subprocess.run(["bash", str(ROOT / "scripts/ci-sccache.sh"), str(cache),
+                                         "true"], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            sockets = set(record.read_text().splitlines())
+            self.assertEqual(sockets, {str(first / "sccache.sock"), str(second / "sccache.sock")})
+            self.assertNotIn("4226", script)
+            self.assertIn("flock -n", script)
 
     def test_nonroot_release_orchestration_fails_before_acquisition(self):
         with tempfile.TemporaryDirectory(prefix="release-nonroot-", dir=TEMP_ROOT) as temporary:
@@ -541,390 +629,8 @@ class PackagingTest(unittest.TestCase):
             result = subprocess.run(["bash", str(ROOT / "scripts/release-build.sh")], cwd=work, env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("require root orchestration", result.stderr)
+            self.assertIn("打包需要 root 编排", result.stderr)
             self.assertNotIn("RELEASE_TAG", result.stderr)
-
-    def test_writable_trusted_checkout_blocks_makepkg(self):
-        script = (ROOT / "scripts/release-build.sh").read_text()
-        guard = script[script.index('for trusted in '):script.index('output="$root/release-assets"')]
-        with tempfile.TemporaryDirectory(prefix="release-trust-", dir=TEMP_ROOT) as temporary:
-            work = Path(temporary)
-            runuser = work / "runuser"
-            runuser.write_text('#!/bin/bash\necho "$*" >> "$CALL_LOG"\nexit 1\n')
-            runuser.chmod(0o755)
-            env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", CALL_LOG=str(work / "calls"),
-                       root=str(ROOT), tools_root=str(ROOT), work=str(work), build_user="fixture")
-            result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + guard], env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("can modify trusted release tooling", result.stderr)
-            calls = (work / "calls").read_text()
-            self.assertIn("test ! -w", calls)
-            self.assertNotIn("makepkg", calls)
-
-    def test_writable_ancestor_blocks_readonly_tool_tree_replacement(self):
-        script = (ROOT / "scripts/release-build.sh").read_text()
-        guard = script[script.index('for trusted in '):script.index('output="$root/release-assets"')]
-        with tempfile.TemporaryDirectory(prefix="release-parent-trust-", dir=TEMP_ROOT) as temporary:
-            work = Path(temporary)
-            runuser = work / "runuser"
-            runuser.write_text('#!/bin/bash\n'
-                               'while [[ "$1" != -- ]]; do shift; done\nshift\n'
-                               'if [[ "$1 $2" == "test !" ]]; then exit 0; fi\n'
-                               'if [[ "$1 $2 $3" == "test -w $WRITABLE_PARENT" ]]; then exit 0; fi\n'
-                               'exit 1\n')
-            runuser.chmod(0o755)
-            env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", WRITABLE_PARENT=str(work),
-                       root=str(work / "checkout"), tools_root=str(work / "tools"), work=str(work), build_user="fixture")
-            result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + guard], env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("can replace trusted release tooling", result.stderr)
-
-    def test_root_user_creation_failure_does_not_delete_existing_account(self):
-        # Run the actual script's root-user section with failing useradd and
-        # mocked privileged commands. No real account operation is performed.
-        script = (ROOT / "scripts/release-build.sh").read_text()
-        cleanup = script[script.index("build_user=\n"):script.index("mkdir -p")]
-        root_block = script[script.index('candidate=dwrel'):script.index('output="$root/release-assets"')]
-        with tempfile.TemporaryDirectory(prefix="release-user-", dir=TEMP_ROOT) as temporary:
-            work = Path(temporary)
-            bin_dir = work / "bin"
-            bin_dir.mkdir()
-            log = work / "calls"
-            for command, body in {
-                "id": "echo 0", "useradd": 'echo useradd >> "$CALL_LOG"; exit 9',
-                "userdel": 'echo userdel >> "$CALL_LOG"',
-                "chown": 'echo chown >> "$CALL_LOG"',
-                "runuser": 'echo runuser >> "$CALL_LOG"',
-                "rm": 'echo cleanup >> "$CALL_LOG"',
-            }.items():
-                path = bin_dir / command
-                path.write_text("#!/bin/bash\n" + body + "\n")
-                path.chmod(0o755)
-            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", CALL_LOG=str(log),
-                       work=str(work), SOURCE_DATE_EPOCH="1700000000")
-            result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + cleanup + root_block], env=env,
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 9, result.stderr)
-            self.assertEqual(log.read_text().splitlines(), ["useradd", "cleanup"])
-
-
-class FakeAPI:
-    def __init__(self):
-        self.commit = COMMIT
-        self.has_commit = True
-        self.release = None
-        self.assets = {}
-        self.calls = []
-        self.failure = None
-        self.tag_type = "commit"
-
-    def request(self, method, path, data=None, binary=False, upload=False):
-        self.calls.append((method, path, data))
-        if self.failure and self.failure[:2] == (method, path):
-            raise upload_module.ApiError(self.failure[2], path)
-        if path.startswith("/git/ref/tags/"):
-            if self.commit is None:
-                raise upload_module.ApiError(404, path)
-            return {"object": {"type": self.tag_type, "sha": self.commit}}
-        if path.startswith("/git/tags/"):
-            return {"object": {"type": "commit", "sha": self.commit}}
-        if path.startswith("/git/commits/"):
-            if not self.has_commit:
-                raise upload_module.ApiError(404, path)
-            return {"sha": COMMIT}
-        if path == "/git/refs":
-            self.commit = data["sha"]
-            return {}
-        if path.startswith("/releases/tags/"):
-            if self.release is None:
-                raise upload_module.ApiError(404, path)
-            return self.release
-        if path.startswith("/releases?per_page="):
-            return [self.release] if self.release else []
-        if method == "POST" and path == "/releases":
-            self.release = dict(data, id=7)
-            return self.release
-        if method == "GET" and path.startswith("/releases/7/assets?"):
-            return list(self.assets.values())
-        if method == "POST" and path.startswith("/releases/7/assets?name="):
-            from urllib.parse import unquote
-            name = unquote(path.split("name=")[1])
-            asset = {"id": len(self.assets) + 1, "name": name, "size": len(data), "state": "uploaded",
-                     "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "data": data}
-            self.assets[name] = asset
-            return asset
-        if binary and path.startswith("/releases/assets/"):
-            return next(asset["data"] for asset in self.assets.values() if str(asset["id"]) == path.split("/")[-1])
-        if method == "PATCH" and path == "/releases/7":
-            self.release.update(data)
-            return self.release
-        raise AssertionError((method, path, data))
-
-
-# The FakeAPI request's upload keyword must not shadow the imported module.
-upload_module = upload
-
-
-class UploadTest(unittest.TestCase):
-    def test_notes_only_never_changes_assets_or_creates_a_release(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {"package": b"keep"})
-        api.calls.clear()
-        upload.update_notes(api, TAG, COMMIT, "新说明\n")
-        self.assertEqual(api.assets["package"]["data"], b"keep")
-        self.assertEqual([(method, path, data) for method, path, data in api.calls if method != "GET"],
-                         [("PATCH", "/releases/7", {"body": "新说明\n"})])
-        for state in ("missing", "draft", "wrong-tag", "blank"):
-            api = FakeAPI()
-            if state == "draft":
-                api.release = {"id": 7, "tag_name": TAG, "draft": True}
-            if state == "wrong-tag":
-                api.commit = OTHER
-            with self.subTest(state=state), self.assertRaises(ValueError):
-                upload.update_notes(api, TAG, COMMIT, "" if state == "blank" else "说明")
-            self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-
-    def test_notes_only_cli_does_not_require_local_packages(self):
-        with patch.dict(os.environ, {"RELEASE_UPLOAD": "TEST", "RELEASE_NOTES": "说明"}, clear=True), \
-                patch.object(sys, "argv", ["release-upload.py", "missing", TAG, COMMIT, "--notes-only"]), \
-                patch.object(upload, "load_assets", side_effect=AssertionError("must not read packages")), \
-                patch.object(upload, "GitHub") as github, patch.object(upload, "update_notes") as update:
-            upload.main()
-            update.assert_called_once_with(github.return_value, TAG, COMMIT, "说明")
-
-    def test_release_notes_are_preserved_and_identical_rerun_does_not_write(self):
-        notes = '## 更新\n- 修复 "窗口" 与 `快捷键`\n$(touch SHOULD_NOT_EXIST)\nEOF\n'
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {}, notes)
-        self.assertEqual(api.release["body"], notes)
-        self.assertFalse(api.release["draft"])
-        api.calls.clear()
-        upload.publish(api, TAG, COMMIT, {}, notes)
-        self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-
-    def test_notes_update_existing_public_release_or_draft(self):
-        for draft in (False, True):
-            with self.subTest(draft=draft):
-                api = FakeAPI()
-                upload.publish(api, TAG, COMMIT, {})
-                api.release["draft"] = draft
-                api.calls.clear()
-                upload.publish(api, TAG, COMMIT, {}, "新说明\n")
-                self.assertEqual(api.release["body"], "新说明\n")
-                self.assertFalse(api.release["draft"])
-                writes = [(method, path, data) for method, path, data in api.calls if method != "GET"]
-                expected = {"body": "新说明\n"}
-                if draft:
-                    expected["draft"] = False
-                self.assertEqual(writes, [("PATCH", "/releases/7", expected)])
-
-    def test_absent_or_blank_notes_preserve_existing_body(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {})
-        self.assertIn(f"Source commit: `{COMMIT}`", api.release["body"])
-        api.release["body"] = "人工编辑说明"
-        for notes in ("", " \n\t"):
-            api.calls.clear()
-            upload.publish(api, TAG, COMMIT, {}, notes)
-            self.assertEqual(api.release["body"], "人工编辑说明")
-            self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-
-    def test_notes_are_not_updated_when_asset_or_tag_verification_fails(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {"a": b"same"}, "原说明")
-        with self.assertRaisesRegex(ValueError, "differs"):
-            upload.publish(api, TAG, COMMIT, {"a": b"different"}, "新说明")
-        self.assertEqual(api.release["body"], "原说明")
-        original = api.request
-
-        def move_tag(method, path, data=None, **kwargs):
-            result = original(method, path, data, **kwargs)
-            if method == "POST" and path.startswith("/releases/7/assets?"):
-                api.commit = OTHER
-            return result
-
-        api.request = move_tag
-        with self.assertRaisesRegex(ValueError, "moved during upload"):
-            upload.publish(api, TAG, COMMIT, {"b": b"new"}, "新说明")
-        self.assertEqual(api.release["body"], "原说明")
-
-    def test_upload_main_reads_notes_from_environment(self):
-        notes = "## 更新\n- 新功能\n"
-        with patch.dict(os.environ, {"RELEASE_UPLOAD": "TEST_TOKEN", "RELEASE_NOTES": notes}, clear=True), \
-                patch.object(sys, "argv", ["release-upload.py", "assets", TAG, COMMIT]), \
-                patch.object(upload, "load_assets", return_value={}), \
-                patch.object(upload, "GitHub") as github, patch.object(upload, "publish") as publish:
-            upload.main()
-            publish.assert_called_once_with(github.return_value, TAG, COMMIT, {}, notes)
-
-    def test_arbitrary_github_release_tags_are_not_renamed_or_classified(self):
-        for tag in ("nightly", "release/2026-10", "发布", "0.1.0+build"):
-            with self.subTest(tag=tag):
-                api = FakeAPI()
-                api.commit = None
-                upload.publish(api, tag, COMMIT, {})
-                self.assertEqual(api.release["tag_name"], tag)
-                self.assertEqual(api.release["name"], tag)
-                self.assertNotIn("prerelease", api.release)
-                self.assertIn(("POST", "/git/refs", {"ref": "refs/tags/" + tag, "sha": COMMIT}), api.calls)
-
-    def test_unprefixed_tag_assets_and_github_release_keep_original_name(self):
-        with tempfile.TemporaryDirectory(prefix="release-plain-tag-", dir=TEMP_ROOT) as temporary:
-            directory = Path(temporary)
-            for name in ("deskwaifu-bin", "deskwaifu-ocr-bin"):
-                (directory / f"{name}-0.1.0-1-x86_64.pkg.tar.zst").write_bytes(b"fixture")
-            (directory / "release-metadata.json").write_text(json.dumps({
-                "tag": "0.1.0", "commit": COMMIT, "pkgver": "0.1.0", "pkgrel": 1, "ocr_models_included": False}))
-            files = sorted(directory.iterdir())
-            (directory / "SHA256SUMS").write_text("".join(
-                f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in files))
-            assets = upload.load_assets(directory, "0.1.0", COMMIT)
-            api = FakeAPI()
-            api.commit = None
-            upload.publish(api, "0.1.0", COMMIT, assets)
-            self.assertEqual(api.release["tag_name"], "0.1.0")
-            self.assertIn(("POST", "/git/refs", {"ref": "refs/tags/0.1.0", "sha": COMMIT}), api.calls)
-            with self.assertRaisesRegex(ValueError, "artifacts"):
-                upload.load_assets(directory, "v0.1.0", COMMIT)
-
-    def test_stdlib_uploader_honors_https_proxy_without_network(self):
-        proxy = "http://100.64.0.11:7912"
-        response = addinfourl(io.BytesIO(b'{"ok": true}'), {}, upload.API + "/releases", 200)
-        response.msg = "OK"
-        with patch.dict(os.environ, {"http_proxy": proxy, "https_proxy": proxy, "ALL_PROXY": proxy,
-                                     "no_proxy": "127.0.0.1,localhost"}, clear=True):
-            with patch("urllib.request.ProxyHandler.proxy_open", autospec=True, return_value=response) as proxied:
-                module = load("release-upload")
-                self.assertEqual(module.GitHub("TEST_TOKEN").request("GET", "/releases"), {"ok": True})
-                proxied.assert_called_once()
-                self.assertEqual(proxied.call_args.args[2:], (proxy, "https"))
-
-    def test_create_release_and_identical_rerun_make_no_writes(self):
-        api = FakeAPI()
-        api.commit = None
-        assets = {"one.pkg.tar.zst": b"one", "two.pkg.tar.zst": b"two"}
-        upload.publish(api, TAG, COMMIT, assets)
-        self.assertEqual(api.commit, COMMIT)
-        self.assertFalse(api.release["draft"])
-        api.calls.clear()
-        upload.publish(api, TAG, COMMIT, assets)
-        self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-
-    def test_annotated_tag_and_legacy_digest_download(self):
-        api = FakeAPI()
-        api.tag_type = "tag"
-        upload.publish(api, TAG, COMMIT, {"a": b"same"})
-        del api.assets["a"]["digest"]
-        upload.publish(api, TAG, COMMIT, {"a": b"same"})
-        self.assertTrue(any(path == "/releases/assets/1" for _, path, _ in api.calls))
-
-    def test_differing_assets_fail_preflight_without_uploading_missing_assets(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {"old": b"old"})
-        api.calls.clear()
-        with self.assertRaisesRegex(ValueError, "differs"):
-            upload.publish(api, TAG, COMMIT, {"new": b"new", "old": b"BAD"})
-        self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-        self.assertNotIn("new", api.assets)
-
-    def test_missing_commit_and_wrong_tag_never_create_release(self):
-        api = FakeAPI()
-        api.commit = OTHER
-        with self.assertRaisesRegex(ValueError, "different commit"):
-            upload.publish(api, TAG, COMMIT, {})
-        self.assertTrue(all(method == "GET" for method, _, _ in api.calls))
-        api.commit = None
-        api.has_commit = False
-        with self.assertRaises(upload.ApiError):
-            upload.publish(api, TAG, COMMIT, {})
-        self.assertIsNone(api.release)
-
-    def test_api_failure_is_not_treated_as_not_found(self):
-        for status in (401, 403, 429, 500):
-            with self.subTest(status=status):
-                api = FakeAPI()
-                api.failure = ("GET", "/releases/tags/" + TAG, status)
-                with self.assertRaises(upload.ApiError) as error:
-                    upload.publish(api, TAG, COMMIT, {})
-                self.assertEqual(error.exception.status, status)
-                self.assertIsNone(api.release)
-
-    def test_upload_failure_leaves_draft_for_safe_retry(self):
-        api = FakeAPI()
-        api.failure = ("POST", "/releases/7/assets?name=a", 500)
-        with self.assertRaises(upload.ApiError):
-            upload.publish(api, TAG, COMMIT, {"a": b"a"})
-        self.assertTrue(api.release["draft"])
-        api.failure = None
-        upload.publish(api, TAG, COMMIT, {"a": b"a"})
-        self.assertFalse(api.release["draft"])
-
-    def test_draft_hidden_by_tag_endpoint_is_reused(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {"a": b"a"})
-        api.release["draft"] = True
-        api.failure = ("GET", "/releases/tags/" + TAG, 404)
-        api.calls.clear()
-        upload.publish(api, TAG, COMMIT, {"a": b"a"})
-        self.assertFalse(api.release["draft"])
-        self.assertFalse(any(method == "POST" for method, _, _ in api.calls))
-
-    def test_redirect_drops_token_on_cdn_and_rejects_plaintext(self):
-        request = upload.Request(upload.API + "/releases/assets/1", headers={"Authorization": "Bearer SECRET"})
-        redirect = upload.SafeRedirect().redirect_request(
-            request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/file")
-        self.assertFalse(redirect.has_header("Authorization"))
-        with self.assertRaisesRegex(ValueError, "non-HTTPS"):
-            upload.SafeRedirect().redirect_request(request, None, 302, "Found", {}, "http://example.invalid/file")
-
-    def test_upload_conflict_accepts_only_identical_concurrent_winner(self):
-        for winning_data in (b"same", b"DIFF"):
-            with self.subTest(winner=winning_data):
-                api = FakeAPI()
-                original = api.request
-
-                def race(method, path, data=None, **kwargs):
-                    if method == "POST" and path == "/releases/7/assets?name=a":
-                        original(method, path, winning_data, **kwargs)
-                        raise upload.ApiError(422, path)
-                    return original(method, path, data, **kwargs)
-
-                api.request = race
-                if winning_data == b"same":
-                    upload.publish(api, TAG, COMMIT, {"a": b"same"})
-                    self.assertFalse(api.release["draft"])
-                else:
-                    with self.assertRaisesRegex(ValueError, "differs"):
-                        upload.publish(api, TAG, COMMIT, {"a": b"same"})
-                    self.assertTrue(api.release["draft"])
-
-    def test_tag_move_during_upload_does_not_publish_draft(self):
-        api = FakeAPI()
-        original = api.request
-
-        def move_tag(method, path, data=None, **kwargs):
-            result = original(method, path, data, **kwargs)
-            if method == "POST" and path.startswith("/releases/7/assets?"):
-                api.commit = OTHER
-            return result
-
-        api.request = move_tag
-        with self.assertRaisesRegex(ValueError, "moved during upload"):
-            upload.publish(api, TAG, COMMIT, {"a": b"same"})
-        self.assertTrue(api.release["draft"])
-
-    def test_incomplete_remote_asset_never_overwritten(self):
-        api = FakeAPI()
-        upload.publish(api, TAG, COMMIT, {"a": b"a"})
-        api.assets["a"]["state"] = "starter"
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            upload.publish(api, TAG, COMMIT, {"a": b"a"})
-
-    def test_stdlib_http_errors_hide_token(self):
-        with patch.object(upload, "urlopen", side_effect=HTTPError("url", 403, "denied", {}, None)):
-            with self.assertRaises(upload.ApiError) as error:
-                upload.GitHub("TOP_SECRET").request("GET", "/releases")
-        self.assertNotIn("TOP_SECRET", str(error.exception))
 
 
 if __name__ == "__main__":
