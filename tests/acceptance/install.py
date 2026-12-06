@@ -9,8 +9,8 @@ DEFAULT_BIN_DIR = Path("/usr/bin")
 INSTALLED_FILES = (
     "/usr/bin/deskwaifu",
     "/usr/bin/deskwaifucli",
-    "/usr/bin/deskwaifu-terminal-panel",
-    "/usr/lib/deskwaifu/deskwaifu",
+    "/usr/bin/deskwaifud",
+    "/usr/lib/deskwaifu/deskwaifud",
 )
 
 
@@ -49,7 +49,7 @@ def collect(step):
     for argv, name in (
         (["pacman", "-Q", "--info", "deskwaifu-bin"], "installed-info.log"),
         (["pacman", "-Ql", "deskwaifu-bin"], "installed-files.log"),
-        (["readlink", "-f", "/usr/bin/deskwaifu"], "links.log"),
+        (["readlink", "-f", "/usr/bin/deskwaifud"], "links.log"),
         (["/usr/bin/deskwaifucli", "--help"], "cli-help.log"),
     ):
         result = run(argv, check=False)

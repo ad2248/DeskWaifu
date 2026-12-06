@@ -5,7 +5,7 @@
 ## 使用与集成
 
 - Live2D 模型目录、动作、表情、输出、可见性、编辑和渲染设备。[terminal 插件](<../plugins/terminal/README.md>)
-- GPUI 面板启动、插件标签页和快捷键。[控制面板](<../apps/terminal-panel/README.md>)
+- GPUI 面板启动、插件标签页和快捷键。[控制面板](<../apps/deskwaifu/README.md>)
 - PipeWire 定时录音、ASR 和 Wayland 剪贴板。[语音输入](<语音输入.md>)
 - 共享 JSONC、配置保存和 Live2D 配置导入。[配置与保存](<需求描述/配置与保存.md>)
 - Unix socket、CLI 信封和传输限制。[IPC 与外部控制](<需求描述/IPC与外部控制.md>)

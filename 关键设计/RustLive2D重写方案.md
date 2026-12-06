@@ -23,7 +23,7 @@ worker 用 SCTK 建立 `overlay` 层的 layer-shell surface，设置 `exclusive_
 
 `terminal status` 读取最新快照。投递成功的操作返回 `accepted_operation_id`，可通过 `snapshot.pending` 和最近 32 条 `snapshot.completed` 查询结果。新模型加载成功后替换在用模型并更新会话代号，针对旧会话的动作和表情不生效。加载失败保留在用模型。后端失败在状态中上报，宿主可继续处理命令。 [操作状态接口](<../plugins/terminal/README.md>)
 
-`deskwaifu-terminal-panel` 是独立的 GPUI Kit 进程。面板通过 `panel-tabs` 获取已注册标签页，再使用同一 JSON socket 协议查询模型、发起动作、显示结果。屏幕编辑由覆盖层处理。面板编辑通过同一 IPC 连接持有 `terminal edit` 事务，应用时保存位置、缩放和裁剪，取消或断开后回滚。保存失败保留草稿。 [面板的 IPC 类型](<../apps/terminal-panel/src/ipc.rs#L13>) · [宿主架构](<程序架构.md>)
+`deskwaifu` 是独立的 GPUI Kit 进程。面板通过 `panel-tabs` 获取已注册标签页，再使用同一 JSON socket 协议查询模型、发起动作、显示结果。屏幕编辑由覆盖层处理。面板编辑通过同一 IPC 连接持有 `terminal edit` 事务，应用时保存位置、缩放和裁剪，取消或断开后回滚。保存失败保留草稿。 [面板的 IPC 类型](<../apps/deskwaifu/src/ipc.rs#L13>) · [宿主架构](<程序架构.md>)
 
 ## 配置导入
 

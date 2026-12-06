@@ -34,7 +34,8 @@ podman run --rm --network none -v "$SOURCE_DIR:/source:ro" "$image" bash -ceu '
     export CARGO_TARGET_DIR=$(mktemp -d)
     cd /source
     cargo build --workspace --frozen
-    test -x "$CARGO_TARGET_DIR/debug/deskwaifu-terminal-panel"
+    test -x "$CARGO_TARGET_DIR/debug/deskwaifu"
+    test -x "$CARGO_TARGET_DIR/debug/deskwaifud"
     terminal_plugin="$CARGO_TARGET_DIR/debug/libdeskwaifu_terminal.so"
     test -f "$terminal_plugin"
     # Verify the direct sd-bus link. The offscreen test exercises the Vulkan loader at runtime.

@@ -2,13 +2,13 @@
 use deskwaifu_os::{Response, SOCKET_PATH, call};
 
 const USAGE: &str = "Usage:
-  deskwaifucli COMMAND [ARGS...]   Send a command to the running deskwaifu
+  deskwaifucli COMMAND [ARGS...]   Send a command to the running deskwaifud
   deskwaifucli test [ARGS...]      Run the test plugin command
   deskwaifucli help                Show registered command help
   deskwaifucli --help              Show this CLI help
 
 Socket: /tmp/deskwaifu.socket
-Start the main program separately: deskwaifu";
+Start the main program separately: deskwaifud";
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +18,7 @@ fn main() -> Result<(), String> {
     }
     // 子命令及后续参数原样编码，不做 shell 拆分或启动器参数解析。
     match call(SOCKET_PATH, args)
-        .map_err(|error| format!("IPC {SOCKET_PATH}: {error}; start 'deskwaifu' first"))?
+        .map_err(|error| format!("IPC {SOCKET_PATH}: {error}; start 'deskwaifud' first"))?
     {
         Response::Ok { output } => {
             println!("{output}");

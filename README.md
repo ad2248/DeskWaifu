@@ -27,13 +27,13 @@ DeskWaifu 是面向 Linux Wayland 的桌宠应用。Rust workspace 提供宿主�
 
 - `Context::register_command(name, help)` 在初始化期间登记命令名与帮助。运行时将命令分派到所属插件实例的 `Plugin::on_command`，参数原样传入。重复命令和保留的 `help` 被拒绝。内建 `help` 对齐显示所有已注册命令及多行帮助。
 
-`apps/deskwaifu` 仅负责启动主线程上的 Tokio `current_thread` 异步上下文、加载插件并调用 `deskwaifu_os::run`。`crates/os` 负责绑定和监听 socket、启动与停止插件，在该主线程上执行异步主循环、插件回调与 IPC 命令派发；按 socket 就绪事件处理 IPC，并根据插件下一次到期时间推进插件时钟；无消息、无周期任务时挂起等待，繁忙时跳过错过的 tick，收到 SIGINT / SIGTERM 后停止插件并清理 socket。插件回调仍为同步接口，不应阻塞主线程。
+`apps/deskwaifud` 仅负责启动主线程上的 Tokio `current_thread` 异步上下文、加载插件并调用 `deskwaifu_os::run`。`crates/os` 负责绑定和监听 socket、启动与停止插件，在该主线程上执行异步主循环、插件回调与 IPC 命令派发；按 socket 就绪事件处理 IPC，并根据插件下一次到期时间推进插件时钟；无消息、无周期任务时挂起等待，繁忙时跳过错过的 tick，收到 SIGINT / SIGTERM 后停止插件并清理 socket。插件回调仍为同步接口，不应阻塞主线程。
 
 `Context::spawn_local` 提交异步任务，由宿主在主线程驱动。退出时，运行时先丢弃未完成的任务，再调用插件的 `stop`。SDK 与 runtime 本身不依赖 Tokio。
 
 ## 运行平台与测试插件
 
-直接运行 `deskwaifu` 启动常驻主程序（当前 IPC 仅支持 Unix 系统）；在另一个终端运行独立程序 `deskwaifucli test` 调用测试插件，`deskwaifucli help` 查看所有已注册子命令。主程序完全不接受任何参数，包括 `--help`；CLI 的 `--help` 无需启动主程序。
+直接运行 `deskwaifud` 启动常驻主程序（当前 IPC 仅支持 Unix 系统）；在另一个终端运行独立程序 `deskwaifucli test` 调用测试插件，`deskwaifucli help` 查看所有已注册子命令。主程序完全不接受任何参数，包括 `--help`；CLI 的 `--help` 无需启动主程序。
 
 从仓库根目录直接用 Cargo 构建宿主、CLI、三种插件和 GPUI 控制面板。完整构建需要 Rust 1.97 或更新版本、PipeWire/Clang、Wayland、GPUI 面板开发库和 Vulkan loader/驱动。`terminal` 使用 Ayagami 与 wgpu 进行离屏 Vulkan 渲染；运行时模型文件由用户提供。
 
@@ -41,10 +41,10 @@ DeskWaifu 是面向 Linux Wayland 的桌宠应用。Rust workspace 提供宿主�
 cargo build --workspace --locked
 ./scripts/deploy-plugins.sh
 # 终端一：启动主程序
-./target/debug/deskwaifu
+./target/debug/deskwaifud
 ```
 
-用 `cargo build --workspace --locked --release` 构建 Release，再运行 `./scripts/deploy-plugins.sh --release`。部署辅助脚本不调用 Cargo，只把已有的 `.so` 复制到对应 profile 的 `plugins/`；使用自定义路径时，部署步骤也要设置相同的 `CARGO_TARGET_DIR`。不要混用不同构建的主程序和插件。面板可运行 `./target/debug/deskwaifu-terminal-panel`；模型目录和启动模型通过共享配置指定。 [terminal 用法](<plugins/terminal/README.md>)
+用 `cargo build --workspace --locked --release` 构建 Release，再运行 `./scripts/deploy-plugins.sh --release`。部署辅助脚本不调用 Cargo，只把已有的 `.so` 复制到对应 profile 的 `plugins/`；使用自定义路径时，部署步骤也要设置相同的 `CARGO_TARGET_DIR`。不要混用不同构建的主程序和插件。面板可运行 `./target/debug/deskwaifu`；模型目录和启动模型通过共享配置指定。 [terminal 用法](<plugins/terminal/README.md>)
 
 ```sh
 # 终端二：调用插件子命令
@@ -68,7 +68,7 @@ Linux 编译需要 `pkg-config`、PipeWire 开发头文件和可供 bindgen 加�
 
 ### 动态插件部署与信任边界
 
-runtime 从**实际可执行文件所在目录**下的 `plugins/*.so` 加载插件，按文件名排序，不依赖当前工作目录；Linux 上 `std::env::current_exe()` 会解析启动软链接。开发布局为 `target/debug/deskwaifu` + `target/debug/plugins/libdeskwaifu_test_plugin.so`（release 同理）。Arch 包安装实际程序到 `/usr/lib/deskwaifu/deskwaifu`，插件到 `/usr/lib/deskwaifu/plugins/`，`/usr/bin/deskwaifu` 为指向实际程序的软链接，独立 CLI 安装到 `/usr/bin/deskwaifucli`。
+runtime 从**实际可执行文件所在目录**下的 `plugins/*.so` 加载插件，按文件名排序，不依赖当前工作目录；Linux 上 `std::env::current_exe()` 会解析启动软链接。开发布局为 `target/debug/deskwaifud` + `target/debug/plugins/libdeskwaifu_test_plugin.so`（release 同理）。Arch 包安装实际程序到 `/usr/lib/deskwaifu/deskwaifud`，插件到 `/usr/lib/deskwaifu/plugins/`，`/usr/bin/deskwaifud` 为指向实际程序的软链接。控制面板和独立 CLI 分别安装到 `/usr/bin/deskwaifu` 和 `/usr/bin/deskwaifucli`。
 
 测试插件以 `rlib` 和 `cdylib` 构建，动态入口为普通 **Rust ABI** 的 `deskwaifu_plugin_create() -> Box<dyn Plugin>`。这不是稳定 C ABI，也没有版本兼容检查：主程序与所有插件必须使用**相同 Rust 工具链、同一份代码一起构建**。只加载可信插件，插件拥有宿主进程的权限，不能把此机制当成沙箱或第三方兼容接口。插件仅在启动时加载，退出清理后卸载，不支持热更新；替换插件后需重启主程序。
 

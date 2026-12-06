@@ -1470,9 +1470,9 @@ dependencies = [
 name = "deskwaifu"
 version = "0.1.0"
 dependencies = [
- "deskwaifu-os",
- "deskwaifu-runtime",
- "tokio",
+ "gpui-kit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1524,15 +1524,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deskwaifu-terminal-panel"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "deskwaifu-test-plugin"
 version = "0.1.0"
 dependencies = [
@@ -1568,6 +1559,15 @@ name = "deskwaifucli"
 version = "0.1.0"
 dependencies = [
  "deskwaifu-os",
+]
+
+[[package]]
+name = "deskwaifud"
+version = "0.1.0"
+dependencies = [
+ "deskwaifu-os",
+ "deskwaifu-runtime",
+ "tokio",
 ]
 
 [[package]]

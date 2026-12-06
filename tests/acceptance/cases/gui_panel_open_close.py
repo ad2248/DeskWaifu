@@ -209,7 +209,7 @@ def run(context):
 
     panel = None
     try:
-        binary = context.bin("deskwaifu-terminal-panel")
+        binary = context.bin("deskwaifu")
         with context.step(
             1, "启动", "没有宿主时，控制面板窗口出现",
             {"argv": [str(binary)], "env": {"DESKWAIFU_PANEL_SOCKET": str(socket)}},

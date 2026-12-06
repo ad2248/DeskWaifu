@@ -25,15 +25,22 @@ PLUGINS_BY_PAYLOAD = {
     "rust-v1": TEST_PLUGINS,
     "rust-v2": VOICE_PLUGINS,
     "rust-v4": TERMINAL_PLUGINS,
+    "rust-v5": TERMINAL_PLUGINS,
 }
+PANEL_BINARIES = {"rust-v4": "deskwaifu-terminal-panel", "rust-v5": "deskwaifu"}
+
+
+def host_binary(payload):
+    return "deskwaifud" if payload == "rust-v5" else "deskwaifu"
 
 
 def runtime_dependencies(payload):
-    return PANEL_DEPENDS if payload == "rust-v4" else MAIN_DEPENDS
+    return PANEL_DEPENDS if payload in PANEL_BINARIES else MAIN_DEPENDS
 
 
 def bin_artifacts(payload):
-    return ("deskwaifucli", "deskwaifu-terminal-panel") if payload == "rust-v4" else ("deskwaifucli",)
+    panel = PANEL_BINARIES.get(payload)
+    return ("deskwaifucli", panel) if panel else ("deskwaifucli",)
 
 
 def digest(path):
@@ -46,14 +53,20 @@ def select_payload(manifest, cargo_lock=None):
     members = tomllib.loads(manifest.decode()).get("workspace", {}).get("members", [])
     if "plugins/test-plugin" not in members:
         raise ValueError("Selected source lacks the supported DeskWaifu Rust workspace")
-    if "apps/terminal-panel" in members:
-        if "crates/live2d-renderer" not in members:
-            raise ValueError("Selected source lacks the supported Ayagami renderer")
-        packages = tomllib.loads(cargo_lock.decode()).get("package", []) if cargo_lock else []
-        if not any(package.get("name") == "live2d-renderer" and "source" not in package for package in packages):
-            raise ValueError("Selected Ayagami source lacks its locked renderer")
-        return "rust-v4"
-    return "rust-v2" if "plugins/voice-input" in members else "rust-v1"
+    if "apps/deskwaifud" in members:
+        if "apps/deskwaifu" not in members:
+            raise ValueError("Selected source lacks the DeskWaifu panel")
+        payload = "rust-v5"
+    elif "apps/terminal-panel" in members:
+        payload = "rust-v4"
+    else:
+        return "rust-v2" if "plugins/voice-input" in members else "rust-v1"
+    if "crates/live2d-renderer" not in members:
+        raise ValueError("Selected source lacks the supported Ayagami renderer")
+    packages = tomllib.loads(cargo_lock.decode()).get("package", []) if cargo_lock else []
+    if not any(package.get("name") == "live2d-renderer" and "source" not in package for package in packages):
+        raise ValueError("Selected Ayagami source lacks its locked renderer")
+    return payload
 
 
 def prepare(directory, tag, commit):
@@ -73,7 +86,8 @@ def prepare(directory, tag, commit):
     replacements = {
         "@SOURCE_SHA@": digest(source),
         "@DEPENDS@": shlex.join(sorted(runtime_dependencies(payload))),
-        "@CARGO_LOCK_FLAG@": "--frozen" if payload == "rust-v4" else "--locked",
+        "@CARGO_LOCK_FLAG@": "--frozen" if payload in PANEL_BINARIES else "--locked",
+        "@HOST@": host_binary(payload),
         "@MAKEDEPENDS@": shlex.join(MAIN_MAKEDEPENDS),
         "@OPTDEPENDS@": shlex.join(MAIN_OPTDEPENDS),
         "@BINARIES@": shlex.join(bin_artifacts(payload)),
@@ -109,7 +123,8 @@ def verify_content(name, info, files, version, payload):
         raise ValueError(f"Wrong package identity/version/architecture: {name}")
     if set(info.get("depend", [])) != runtime_dependencies(payload):
         raise ValueError("Unexpected Rust runtime dependencies")
-    required = {"usr/bin/deskwaifu", "usr/lib/deskwaifu/deskwaifu"}
+    host = host_binary(payload)
+    required = {f"usr/bin/{host}", f"usr/lib/deskwaifu/{host}"}
     required.update(f"usr/bin/{binary}" for binary in bin_artifacts(payload))
     required.update(f"usr/lib/deskwaifu/plugins/{plugin}" for plugin in PLUGINS_BY_PAYLOAD[payload])
     allowed = required | {".PKGINFO", ".BUILDINFO", ".MTREE", "usr/", "usr/bin/",

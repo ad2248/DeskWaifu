@@ -24,7 +24,7 @@ build() {
 
 package() {
   local output="$srcdir/deskwaifu/target/release"
-  install -Dm755 "$output/deskwaifu" "$pkgdir/usr/lib/deskwaifu/deskwaifu" || return
+  install -Dm755 "$output/@HOST@" "$pkgdir/usr/lib/deskwaifu/@HOST@" || return
   local binary plugin
   for binary in @BINARIES@; do
     install -Dm755 "$output/$binary" "$pkgdir/usr/bin/$binary" || return
@@ -32,5 +32,5 @@ package() {
   for plugin in @PLUGINS@; do
     install -Dm755 "$output/$plugin" "$pkgdir/usr/lib/deskwaifu/plugins/$plugin" || return
   done
-  ln -s ../lib/deskwaifu/deskwaifu "$pkgdir/usr/bin/deskwaifu"
+  ln -s ../lib/deskwaifu/@HOST@ "$pkgdir/usr/bin/@HOST@"
 }

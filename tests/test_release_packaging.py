@@ -36,21 +36,25 @@ def archive(path, files):
             target.addfile(info, io.BytesIO(data))
 
 
-def rust_fixture(*, voice=True, panel=False):
+def rust_fixture(*, voice=True, panel=False, renamed=False):
     """Offline Cargo workspace fixture with real binaries and cdylibs."""
+    host_dir = "apps/deskwaifud" if renamed else "."
+    host_name = "deskwaifud" if renamed else "deskwaifu"
+    host_path = "deskwaifu" if host_dir == "." else f"deskwaifu/{host_dir}"
     files = {
-        "deskwaifu/src/main.rs": ('fn main() { assert_eq!(std::env::args().len(), 1); '
-                                 'println!("host fixture"); }\n'),
+        f"{host_path}/src/main.rs": ('fn main() { assert_eq!(std::env::args().len(), 1); '
+                                     'println!("host fixture"); }\n'),
         "deskwaifu/cli/src/main.rs": ('fn main() { assert_eq!(std::env::args().nth(1).as_deref(), '
                                      'Some("--help")); println!("cli fixture"); }\n'),
     }
-    packages = {".": "deskwaifu", "cli": "deskwaifucli", "plugins/test-plugin": "deskwaifu-test-plugin"}
+    packages = {host_dir: host_name, "cli": "deskwaifucli", "plugins/test-plugin": "deskwaifu-test-plugin"}
     if voice:
         packages["plugins/voice-input"] = "deskwaifu-voice-input"
     if panel:
         packages["plugins/terminal"] = "deskwaifu-terminal"
-        packages["apps/terminal-panel"] = "deskwaifu-terminal-panel"
-        files["deskwaifu/apps/terminal-panel/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
+        panel_dir = "apps/deskwaifu" if renamed else "apps/terminal-panel"
+        packages[panel_dir] = "deskwaifu" if renamed else "deskwaifu-terminal-panel"
+        files[f"deskwaifu/{panel_dir}/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
         packages["crates/live2d-renderer"] = "live2d-renderer"
         files["deskwaifu/crates/live2d-renderer/src/lib.rs"] = ""
     for directory, name in packages.items():
@@ -65,7 +69,7 @@ def rust_fixture(*, voice=True, panel=False):
                                             'compile_error!("native terminal features required");\n')
         files[f"{path}/Cargo.toml"] = manifest
     files["deskwaifu/Cargo.toml"] = (f'[workspace]\nmembers = {json.dumps(list(packages))}\nresolver = "2"\n'
-                                     + files["deskwaifu/Cargo.toml"])
+                                     + files.get("deskwaifu/Cargo.toml", ""))
     files["deskwaifu/Cargo.lock"] = "version = 4\n" + "".join(
         f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\n' for name in sorted(packages.values()))
     return files
@@ -79,7 +83,7 @@ class PackagingTest(unittest.TestCase):
     def test_real_makepkg_rust_package_and_checksums(self):
         with tempfile.TemporaryDirectory(prefix="release-rust-", dir=TEMP_ROOT) as temporary:
             work = Path(temporary)
-            archive(work / "deskwaifu.tar.gz", rust_fixture(panel=True))
+            archive(work / "deskwaifu.tar.gz", rust_fixture(panel=True, renamed=True))
             payload = packaging.prepare(work, TAG, COMMIT)
             (work / "packages").mkdir()
             env = dict(os.environ, PKGDEST=str(work / "packages"), SOURCE_DATE_EPOCH="1700000000",
@@ -87,14 +91,14 @@ class PackagingTest(unittest.TestCase):
             result = subprocess.run(["makepkg", "--nodeps", "--noconfirm"], cwd=work, env=env,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertEqual(payload, "rust-v4")
+            self.assertEqual(payload, "rust-v5")
             packaging.verify(work / "packages", TAG, COMMIT, payload)
             self.assertEqual(len(upload.load_assets(work / "packages", TAG, COMMIT)), 3)
             package = next((work / "packages").glob("*.pkg.tar.zst"))
             installed = work / "installed"
             installed.mkdir()
             subprocess.run(["bsdtar", "-xf", str(package), "-C", str(installed), "usr/"], check=True)
-            self.assert_installed_fixture(installed, panel=True)
+            self.assert_installed_fixture(installed, panel=True, renamed=True)
             package.write_bytes(package.read_bytes() + b"tampered")
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                 upload.load_assets(work / "packages", TAG, COMMIT)
@@ -102,10 +106,11 @@ class PackagingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
                 packaging.verify(work / "packages", TAG, COMMIT, payload)
 
-    def assert_installed_fixture(self, installed, *, voice=True, panel=False):
-        executable = installed / "usr/bin/deskwaifu"
+    def assert_installed_fixture(self, installed, *, voice=True, panel=False, renamed=False):
+        host_name = "deskwaifud" if renamed else "deskwaifu"
+        executable = installed / "usr/bin" / host_name
         self.assertTrue(executable.is_symlink())
-        self.assertEqual(executable.resolve(), installed / "usr/lib/deskwaifu/deskwaifu")
+        self.assertEqual(executable.resolve(), installed / "usr/lib/deskwaifu" / host_name)
         plugins = set((executable.resolve().parent / "plugins").iterdir())
         expected = {"libdeskwaifu_test_plugin.so"}
         if voice:
@@ -120,9 +125,11 @@ class PackagingTest(unittest.TestCase):
         self.assertFalse(cli.is_symlink())
         self.assertTrue(cli.read_bytes().startswith(b"\x7fELF"))
         self.assertEqual(subprocess.check_output([str(cli), "--help"], text=True), "cli fixture\n")
-        panel_path = installed / "usr/bin/deskwaifu-terminal-panel"
+        panel_name = "deskwaifu" if renamed else "deskwaifu-terminal-panel"
+        panel_path = installed / "usr/bin" / panel_name
         self.assertEqual(panel_path.exists(), panel)
         if panel:
+            self.assertFalse(panel_path.is_symlink())
             self.assertTrue(panel_path.read_bytes().startswith(b"\x7fELF"))
             self.assertEqual(subprocess.check_output([str(panel_path)], text=True), "panel fixture\n")
 
@@ -131,14 +138,15 @@ class PackagingTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
     def test_real_rust_fixture_build_and_install_without_arch_tools(self):
         variants = (
-            (False, False, "rust-v1"),
-            (True, False, "rust-v2"),
-            (True, True, "rust-v4"),
+            (False, False, False, "rust-v1"),
+            (True, False, False, "rust-v2"),
+            (True, True, False, "rust-v4"),
+            (True, True, True, "rust-v5"),
         )
-        for voice, panel, expected_payload in variants:
+        for voice, panel, renamed, expected_payload in variants:
             with self.subTest(payload=expected_payload), tempfile.TemporaryDirectory(dir=TEMP_ROOT) as temporary:
                 work = Path(temporary)
-                fixture = rust_fixture(voice=voice, panel=panel)
+                fixture = rust_fixture(voice=voice, panel=panel, renamed=renamed)
                 archive(work / "deskwaifu.tar.gz", fixture)
                 payload = packaging.prepare(work, TAG, COMMIT)
                 self.assertEqual(payload, expected_payload)
@@ -154,7 +162,7 @@ class PackagingTest(unittest.TestCase):
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse((work / "wrong-target").exists())
-                self.assert_installed_fixture(installed, voice=voice, panel=panel)
+                self.assert_installed_fixture(installed, voice=voice, panel=panel, renamed=renamed)
                 depends = subprocess.check_output(["bash", "-euc", 'source "$1"; printf "%s\n" "${depends[@]}"',
                                                    "_", recipe], text=True).splitlines()
                 expected_depends = {"glibc", "gcc-libs", "libpipewire", "wl-clipboard"}
@@ -182,11 +190,17 @@ class PackagingTest(unittest.TestCase):
                         packaging.verify_content("deskwaifu-bin", old_dependencies, files, TAG, payload)
 
                 if panel:
-                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_terminal.so", "usr/bin/deskwaifu-terminal-panel"]
+                    panel_name = "deskwaifu" if renamed else "deskwaifu-terminal-panel"
+                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_terminal.so", f"usr/bin/{panel_name}"]
                 elif voice:
                     missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_voice_input.so"]
                 else:
                     missing = []
+                if renamed:
+                    missing.append("usr/lib/deskwaifu/deskwaifud")
+                    for obsolete in ("usr/bin/deskwaifu-terminal-panel", "usr/lib/deskwaifu/deskwaifu"):
+                        with self.assertRaisesRegex(ValueError, "Unexpected package files"):
+                            packaging.verify_content("deskwaifu-bin", info, files | {obsolete}, TAG, payload)
                 output = work / "src/deskwaifu/target/release"
                 for member in missing:
                     artifact = Path(member).name
@@ -220,7 +234,7 @@ class PackagingTest(unittest.TestCase):
     def test_rust_release_recipe_and_workflow_use_the_build_environment(self):
         recipe = (ROOT / "packaging/release/PKGBUILD.in").read_text()
         self.assertNotIn("scripts/build.sh", recipe)
-        self.assertIn('"$pkgdir/usr/bin/deskwaifu"', recipe)
+        self.assertIn('"$pkgdir/usr/bin/@HOST@"', recipe)
         self.assertNotIn("private-deps", recipe)
         workflow = (ROOT / ".gitea/workflows/release.yml").read_text()
         self.assertIn("runs-on: deskwaifu-rust", workflow)

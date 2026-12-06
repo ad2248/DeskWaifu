@@ -390,7 +390,7 @@ target/test-records/
 │   ├── dependencies.log                # .PKGINFO 依赖 + pacman -T 预检结果
 │   ├── installed-files.log             # pacman -Ql deskwaifu-bin
 │   ├── installed-info.log              # pacman -Q --info deskwaifu-bin
-│   ├── links.log                       # readlink -f /usr/bin/deskwaifu
+│   ├── links.log                       # readlink -f /usr/bin/deskwaifud
 │   └── installed-sha256.log            # 安装后的二进制与插件摘要
 └── GUI在无守护进程情况下启动关闭/
     ├── session.log                     # Plasma 会话初始化 + KWin/Plasma 启动日志
@@ -469,7 +469,7 @@ def run(ctx: Context) -> None:
     panel = None
     try:
         with ctx.step(1, "启动", "没有宿主时，控制面板窗口出现",
-                      {"argv": [str(ctx.bin("deskwaifu-terminal-panel"))],
+                      {"argv": [str(ctx.bin("deskwaifu"))],
                        "env": {"DESKWAIFU_PANEL_SOCKET": str(socket)}}) as step:
             panel = start_panel(step, socket)          # 原 open_panel 逻辑
         with ctx.step(2, "关闭", "同一个控制面板窗口消失",
@@ -537,8 +537,8 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
         for command, name in (
             (["pacman", "-Q", "--info", "deskwaifu-bin"], "installed-info.log"),
             (["pacman", "-Ql", "deskwaifu-bin"], "installed-files.log"),
-            (["readlink", "-f", "/usr/bin/deskwaifu"], "links.log"),
-            (["sha256sum", "/usr/bin/deskwaifu", "/usr/bin/deskwaifu-terminal-panel",
+            (["readlink", "-f", "/usr/bin/deskwaifud"], "links.log"),
+            (["sha256sum", "/usr/bin/deskwaifu", "/usr/bin/deskwaifud",
               *sorted(Path("/usr/lib/deskwaifu/plugins").glob("*.so"))], "installed-sha256.log"),
         ):
             s.log(name, run(command).stdout)
@@ -580,7 +580,7 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
 
 | 现有检查 | 能否搬到 `test` | 归属 |
 | --- | --- | --- |
-| 插件 `.so` 存在、`deskwaifu` 符号链接指向 | ✅ | 安装阶段断言 |
+| 插件 `.so` 存在、`deskwaifud` 符号链接指向 | ✅ | 安装阶段断言 |
 | `deskwaifucli help` 命令注册（`start_voice_input`、`terminal`） | ✅ | 未来「CLI 契约」用例 |
 | 宿主 + socket + 插件加载冒烟 | ✅ | 未来「IPC 冒烟」用例（需要宿主进程） |
 | GUI 面板开关 | ✅ | 本次实现 |

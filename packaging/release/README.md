@@ -3,7 +3,7 @@
 The release workflow builds one `deskwaifu-bin-<tag>-1-x86_64.pkg.tar.zst` from the
 exact selected Git tag. The workspace and `Cargo.lock` must live at repository
 root. The recipe builds with `cargo build --workspace --frozen --release` for
-`rust-v4` and with `CARGO_NET_OFFLINE=true cargo build --workspace --locked
+`rust-v4` and `rust-v5` and with `CARGO_NET_OFFLINE=true cargo build --workspace --locked
 --release` for `rust-v1` and `rust-v2`. It uses an explicit target directory
 and installs directly from Cargo's `target/release/` outputs. The ordinary release build first runs `cargo fetch
 --locked` as the builder account against a separate extraction of the same
@@ -19,14 +19,17 @@ root workspace declarations and lockfile:
 | --- | --- | --- |
 | `rust-v1` | `plugins/test-plugin` | `libdeskwaifu_test_plugin.so` |
 | `rust-v2` | `plugins/voice-input` | v1 plus `libdeskwaifu_voice_input.so` |
-| `rust-v4` | `apps/terminal-panel` and `crates/live2d-renderer`, with `live2d-renderer` in `Cargo.lock` | v2 plus native `libdeskwaifu_terminal.so` and `deskwaifu-terminal-panel` |
+| `rust-v4` | `apps/terminal-panel` and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_terminal.so` and `deskwaifu-terminal-panel` |
+| `rust-v5` | `apps/deskwaifud`, `apps/deskwaifu`, and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_terminal.so` and the `deskwaifu` panel |
 
 A source archive that declares the panel without `crates/live2d-renderer` is
 rejected before a recipe is written.
 
-The host is installed at `/usr/lib/deskwaifu/deskwaifu`, with a symlink at
-`/usr/bin/deskwaifu`. The independent CLI and, for v4, the panel are installed
-in `/usr/bin/`. The plugin loader searches `plugins/` beside the actual host
+For `rust-v5`, `/usr/bin/deskwaifud` links to the host at
+`/usr/lib/deskwaifu/deskwaifud`. The panel is `/usr/bin/deskwaifu`. For
+`rust-v1`, `rust-v2`, and `rust-v4`, the host uses `deskwaifu` at both locations.
+The CLI is `/usr/bin/deskwaifucli` for every payload. The plugin loader searches
+`plugins/` beside the actual host
 executable, not beside the symlink or in the working directory. Installation and
 verification use the same artifact list; missing outputs and unexpected files
 are rejected. The package does not install model assets.
@@ -37,7 +40,7 @@ version compatibility check or sandbox. Load only trusted plugins. Plugins load
 at startup and unload on shutdown; hot reload is not supported.
 
 Use `/usr/bin/deskwaifucli --help` for a service-independent installation check.
-The host `deskwaifu` accepts no arguments (not even `--help`); invocation without
+The host `deskwaifud` accepts no arguments (not even `--help`); invocation without
 arguments starts the persistent host and will not exit. To exercise a plugin,
 start that host and use `deskwaifucli test` in another terminal (the IPC socket is
 fixed at `/tmp/deskwaifu.socket`).
@@ -53,7 +56,7 @@ than silently being renamed). Builds require a supported Rust workspace. Notes-o
 
 The package records `LicenseRef-Unknown` because the workspace does not declare a license.
 
-## `rust-v4` system dependencies
+## Ayagami system dependencies
 
 Build with Rust 1.97 or newer, the Arch base-devel toolchain, `clang`, and
 `pkgconf`. The package declares `glibc`, `gcc-libs`, `libpipewire`,
@@ -78,10 +81,10 @@ workflow commits to or automatically publishes the AUR repository.
 ## Verification
 
 Run `python3 -B tests/test_release_packaging.py`. The tests exercise
-the fetch/build environment, and real offline Cargo builds of all three
+the fetch/build environment, and real offline Cargo builds of all four
 workspace fixtures using the recipe's build/package functions. They verify the
-installed host symlink, ELF plugins, CLI `--help`, and the v4 panel binary, and reject
+installed host symlink, ELF plugins, CLI `--help`, and both supported panel names, and reject
 missing outputs or unexpected model files.
 On Arch with makepkg, bsdtar, fakeroot and Cargo, an additional nonroot integration
-test creates the v4 fixture package and verifies its payload, manifest and upload
+test creates the v5 fixture package and verifies its payload, manifest and upload
 checksums. Only the Arch-specific tests are skipped when those tools are absent.

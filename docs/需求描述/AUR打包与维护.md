@@ -13,6 +13,6 @@ python3 scripts/update-aur.py 0.1.0
 
 更新器接收符合 Arch `pkgver` 规则的精确 tag。它核对源提交、清单、校验和、包载荷及依赖，再更新 `PKGBUILD` 和 `.SRCINFO`。配方只提取上游包中的 `usr/` 载荷。 [更新器](<../../scripts/update-aur.py>) · [配方模板](<../../packaging/aur-template/PKGBUILD>)
 
-- 接受单包配方，以及包含 `deskwaifu-ocr-bin` 的 split 配方输入。对 split 配方，必须选择不同于其中 `_tag` 的已发布 tag，更新器使用模板输出单包配方。若模板或现行配方缺少所选载荷的运行依赖，更新器会在写入前报错。`rust-v4` 配方需要声明 `vulkan-icd-loader` 和 `vulkan-driver`。 [完整依赖](<../../packaging/release/README.md#rust-v4-system-dependencies>)
+- 接受单包配方，以及包含 `deskwaifu-ocr-bin` 的 split 配方输入。对 split 配方，必须选择不同于其中 `_tag` 的已发布 tag，更新器使用模板输出单包配方。若模板或现行配方缺少所选载荷的运行依赖，更新器会在写入前报错。`rust-v4` 和 `rust-v5` 配方需要声明 `vulkan-icd-loader` 和 `vulkan-driver`。 [完整依赖](<../../packaging/release/README.md#ayagami-system-dependencies>)
 - 使用 tag 原文作为 `pkgver`。改变 tag 时 `pkgrel` 重置为 1，同一 tag 更新保留 AUR 的 `pkgrel`。同一 tag 的上游校验和变化会被拒绝。
 - 审查生成的差异，在干净 Arch 环境以 `makepkg -s` 构建并核对包和 `namcap` 结果。先提交并推送 AUR 配方，再更新主仓库的子模块指针。维护凭据只用于 AUR 推送。

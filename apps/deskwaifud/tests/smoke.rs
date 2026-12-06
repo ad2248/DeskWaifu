@@ -124,7 +124,7 @@ fn separate_cli_calls_dynamic_plugin_on_fixed_socket() {
     let call = |args: &[&str]| call_cli(&cli, args);
     let output = call(&["test"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("start 'deskwaifu' first"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("start 'deskwaifud' first"));
     assert!(output.stdout.is_empty());
     assert!(call(&[]).status.success());
     let output = call(&["--help"]);
@@ -133,8 +133,8 @@ fn separate_cli_calls_dynamic_plugin_on_fixed_socket() {
     let deployment = build.target.join("deployment");
     let plugins = deployment.join("plugins");
     fs::create_dir_all(&plugins).unwrap();
-    let executable = deployment.join("deskwaifu");
-    fs::copy(env!("CARGO_BIN_EXE_deskwaifu"), &executable).unwrap();
+    let executable = deployment.join("deskwaifud");
+    fs::copy(env!("CARGO_BIN_EXE_deskwaifud"), &executable).unwrap();
     fs::copy(build.plugin(), plugins.join("test.so")).unwrap();
     let launcher = build.target.join("launcher");
     std::os::unix::fs::symlink(&executable, &launcher).unwrap();
@@ -211,14 +211,14 @@ fn main_program_rejects_all_arguments_instead_of_dispatching_commands() {
         vec!["--socket", "/tmp/other.socket"],
         vec![""],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_deskwaifu"))
+        let output = Command::new(env!("CARGO_BIN_EXE_deskwaifud"))
             .args(&args)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{args:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("does not accept arguments; use deskwaifucli")
+                .contains("deskwaifud does not accept arguments; use deskwaifucli")
         );
         assert!(output.stdout.is_empty());
     }

@@ -5,9 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-deskwaifu-os = { path = "../../crates/os" }
-tokio = { version = "1", features = ["macros", "rt"] }
-deskwaifu-runtime.workspace = true
+gpui-kit = "=0.10.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"

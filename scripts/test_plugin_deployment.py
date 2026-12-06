@@ -39,7 +39,7 @@ class PluginDeploymentTest(unittest.TestCase):
                         env["CARGO_TARGET_DIR"] = str(target)
                     output = tools / target / profile
                     output.mkdir(parents=True)
-                    for name in ["deskwaifu", *plugins[:-1]]:
+                    for name in ["deskwaifud", *plugins[:-1]]:
                         (output / name).write_text(profile)
                     invocation = ["bash", str(script), *args]
                     result = subprocess.run(invocation, cwd=tools, env=env, capture_output=True)
@@ -60,9 +60,9 @@ class PluginDeploymentTest(unittest.TestCase):
             root = Path(temporary)
             profile = root / "src/deskwaifu/target/release"
             profile.mkdir(parents=True)
-            (profile / "deskwaifu").write_text("host")
+            (profile / "deskwaifud").write_text("host")
             (profile / "deskwaifucli").write_text("cli")
-            (profile / "deskwaifu-terminal-panel").write_text("panel")
+            (profile / "deskwaifu").write_text("panel")
             for name in ("test_plugin", "voice_input", "terminal"):
                 (profile / f"libdeskwaifu_{name}.so").write_text("plugin")
             with tarfile.open(root / "deskwaifu.tar.gz", "w:gz") as archive:
@@ -72,14 +72,17 @@ class PluginDeploymentTest(unittest.TestCase):
             subprocess.run(["bash", "-euc", 'source "$1"; package', "_",
                             str(root / "PKGBUILD")], check=True,
                            env=dict(os.environ, srcdir=str(root / "src"), pkgdir=str(root / "pkg")))
-            launcher = root / "pkg/usr/bin/deskwaifu"
+            launcher = root / "pkg/usr/bin/deskwaifud"
             self.assertTrue(launcher.is_symlink())
-            self.assertEqual(launcher.resolve(), root / "pkg/usr/lib/deskwaifu/deskwaifu")
+            self.assertEqual(launcher.resolve(), root / "pkg/usr/lib/deskwaifu/deskwaifud")
             cli = root / "pkg/usr/bin/deskwaifucli"
             self.assertFalse(cli.is_symlink())
             self.assertEqual(cli.read_text(), "cli")
             self.assertTrue(os.access(cli, os.X_OK))
-            self.assertEqual((root / "pkg/usr/bin/deskwaifu-terminal-panel").read_text(), "panel")
+            panel = root / "pkg/usr/bin/deskwaifu"
+            self.assertFalse(panel.is_symlink())
+            self.assertEqual(panel.read_text(), "panel")
+            self.assertTrue(os.access(panel, os.X_OK))
             for name in ("test_plugin", "voice_input", "terminal"):
                 self.assertEqual((launcher.resolve().parent / f"plugins/libdeskwaifu_{name}.so").read_text(),
                                  "plugin")
