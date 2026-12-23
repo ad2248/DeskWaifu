@@ -1,4 +1,5 @@
-//! 插件可持有的异步系统服务接口。
+//! 插件可持有的系统服务接口。
+use crate::desktop::{DesktopOverlay, OVERLAY_UNAVAILABLE, OverlayCatalog, OverlaySettings};
 use futures_core::Stream;
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -60,6 +61,15 @@ impl std::error::Error for ClipboardWriteError {
 }
 
 pub trait OsServices {
+    /// 创建覆盖层实例。图形会话可用性由实例的状态快照报告。
+    fn open_overlay(
+        &self,
+        _settings: OverlaySettings,
+        _catalog: OverlayCatalog,
+    ) -> Result<Box<dyn DesktopOverlay>, String> {
+        Err(OVERLAY_UNAVAILABLE.into())
+    }
+
     /// 设备启动后返回流。每块含有完整的 16 kHz 单声道 S16LE 样本。
     /// 启动失败由 Future 返回，采集中出错由流的最后一项返回。
     /// 丢弃启动 Future 或流会请求后台停止采集并清理设备。

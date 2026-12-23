@@ -1,6 +1,7 @@
 use super::{secondary, section_box};
 use crate::ipc::{
-    AcceptedOperation, CommandError, Connection, ConnectionGuard, OperationStatus, PanelEdit,
+    AcceptedOperation, CommandError, Connection, ConnectionGuard, Endpoint, OperationStatus,
+    PanelEdit,
 };
 use gpui_kit::component::{
     Disableable,
@@ -8,7 +9,6 @@ use gpui_kit::component::{
     input::{Input, InputState},
 };
 use gpui_kit::*;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::Panel;
@@ -67,14 +67,14 @@ impl Panel {
             cx.notify();
             return;
         };
-        let socket = self.socket.clone();
+        let endpoint = self.endpoint.clone();
         let begin = form.begin.clone();
         let completion_args = completion.clone();
         self.busy = true;
         self.notice = Some("正在开始编辑…".into());
         let pending =
             cx.background_spawn(
-                async move { open_edit(&socket, &begin, completion_args.as_deref()) },
+                async move { open_edit(&endpoint, &begin, completion_args.as_deref()) },
             );
         cx.spawn_in(window, async move |view, cx| {
             let result = pending.await;
@@ -281,11 +281,11 @@ impl Panel {
 }
 
 fn open_edit(
-    socket: &Path,
+    endpoint: &Endpoint,
     begin: &[String],
     completion: Option<&[String]>,
 ) -> Result<(Connection, ConnectionGuard), CommandError> {
-    let mut connection = Connection::connect(socket).map_err(CommandError::Connection)?;
+    let mut connection = Connection::connect(endpoint).map_err(CommandError::Connection)?;
     let guard = connection.guard().map_err(CommandError::Connection)?;
     run_step(&mut connection, begin, completion)?;
     Ok((connection, guard))

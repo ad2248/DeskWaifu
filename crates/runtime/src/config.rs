@@ -1,17 +1,15 @@
 //! 运行时共用的 JSONC 配置。顶层对象以插件 ID 为键，插件负责解释自己的值。
 
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use deskwaifu_os::{read_config, write_config};
 use jsonc_parser::{ParseOptions, Scanner, ast, common::Ranged, tokens::Token};
 use serde_json::{Map, Value};
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_DEPTH: usize = 64;
-const PRIVATE_MODE: u32 = 0o600;
 const EMPTY_DOCUMENT: &str = "{}\n";
 
 /// 宿主进程内的配置快照。路径的上级目录应由当前用户控制。
@@ -29,7 +27,7 @@ impl ConfigStore {
     /// 已有文件必须是权限恰为 `0600` 的普通文件。文档最多 1 MiB，
     /// 对象及数组总嵌套深度最多 64 层（计入顶层对象）。
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let sections = match read_document(&path).map_err(|err| at_path(&path, err))? {
+        let sections = match read_config(&path, MAX_BYTES).map_err(|err| at_path(&path, err))? {
             Some(text) => parse_document(&text).map_err(|err| at_path(&path, err))?.1,
             None => Map::new(),
         };
@@ -51,7 +49,7 @@ impl ConfigStore {
 
     fn replace_inner(&mut self, id: &str, value: &Value) -> Result<(), String> {
         check_value_depth(value, 1)?;
-        let current = read_document(&self.path).map_err(|err| err.to_string())?;
+        let current = read_config(&self.path, MAX_BYTES).map_err(|err| err.to_string())?;
         let text = current.as_deref().unwrap_or(EMPTY_DOCUMENT);
         let (object, _) = parse_document(text)?;
         let encoded = encode(value)?;
@@ -96,7 +94,7 @@ impl ConfigStore {
             }
         }
         let (_, new_sections) = parse_document(&updated)?;
-        persist(&self.path, updated.as_bytes(), current.is_some())
+        write_config(&self.path, updated.as_bytes(), current.is_some())
             .map_err(|err| err.to_string())?;
         self.sections = new_sections;
         Ok(())
@@ -105,56 +103,6 @@ impl ConfigStore {
 
 fn at_path(path: &Path, err: impl std::fmt::Display) -> String {
     format!("config {}: {err}", path.display())
-}
-
-fn read_document(path: &Path) -> io::Result<Option<String>> {
-    // 先筛掉显然不是普通文件的节点，再用保护标志打开以防路径在检查后被替换。
-    let before = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    check_file(&before)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let metadata = file.metadata()?;
-    check_file(&metadata)?;
-    if metadata.len() > MAX_BYTES as u64 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "config exceeds 1 MiB",
-        ));
-    }
-    // 即使文件在读取期间增长，也只读上限加一个字节。
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "config exceeds 1 MiB",
-        ));
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-fn check_file(metadata: &fs::Metadata) -> io::Result<()> {
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "config must be a regular file",
-        ));
-    }
-    if metadata.permissions().mode() & 0o7777 != PRIVATE_MODE {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "config permissions must be 0600",
-        ));
-    }
-    Ok(())
 }
 
 fn parse_document(text: &str) -> Result<(ast::Object<'_>, Map<String, Value>), String> {
@@ -261,23 +209,5 @@ fn encode(value: &Value) -> Result<String, String> {
     String::from_utf8(buffer.0).map_err(|err| err.to_string())
 }
 
-fn persist(path: &Path, bytes: &[u8], replace_existing: bool) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    // 即使 umask 额外限制了临时文件权限，也以准确的 0600 发布。
-    temporary
-        .as_file()
-        .set_permissions(fs::Permissions::from_mode(PRIVATE_MODE))?;
-    temporary.write_all(bytes)?;
-    temporary.as_file().sync_all()?;
-    if replace_existing {
-        temporary.persist(path)?;
-    } else {
-        temporary.persist_noclobber(path)?;
-    }
-    Ok(())
-}
+#[cfg(all(test, unix))]
+mod tests;

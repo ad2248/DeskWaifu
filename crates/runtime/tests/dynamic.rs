@@ -16,12 +16,12 @@ use std::{
 
 fn compile_fixture(
     build: &support::PluginBuild,
-    rlibs: &[std::path::PathBuf],
+    artifacts: &[std::path::PathBuf],
     name: &str,
     command: &str,
     fail_init: bool,
 ) -> std::path::PathBuf {
-    let sdk = rlibs
+    let sdk = artifacts
         .iter()
         .find(|path| {
             path.file_name()
@@ -52,10 +52,11 @@ fn compile_fixture(
         .env("FIXTURE_NAME", name)
         .env("FIXTURE_COMMAND", command)
         .env("FIXTURE_LOG", build.target.join("lifecycle.log"));
-    for rlib in rlibs {
-        rustc
-            .arg("-L")
-            .arg(format!("dependency={}", rlib.parent().unwrap().display()));
+    for artifact in artifacts {
+        rustc.arg("-L").arg(format!(
+            "dependency={}",
+            artifact.parent().unwrap().display()
+        ));
     }
     if fail_init {
         rustc.args(["--cfg", "fail_init"]);
@@ -89,8 +90,8 @@ fn dynamic_plugins() {
     // Build the real cdylib once, separately from the host and its target directory.
     // Keep this guard alive until every runtime/library has been dropped.
     let (build, artifacts) = support::PluginBuild::new();
-    // Newer Cargo versions put dependency artifacts in package-specific directories.
-    let mut rlibs = Vec::new();
+    // Rustc needs both rlibs and proc macros, which Cargo can place in separate directories.
+    let mut dependencies = Vec::new();
     for line in artifacts
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
@@ -101,18 +102,18 @@ fn dynamic_plugins() {
                 let path = std::path::PathBuf::from(filename.as_str().unwrap());
                 if path
                     .extension()
-                    .is_some_and(|extension| extension == "rlib")
+                    .is_some_and(|extension| extension == "rlib" || extension == "so")
                 {
-                    rlibs.push(path);
+                    dependencies.push(path);
                 }
             }
         }
     }
     let plugin = build.plugin();
-    let good = compile_fixture(&build, &rlibs, "good", "good", false);
-    let failing = compile_fixture(&build, &rlibs, "failing", "failing", true);
-    let conflicting = compile_fixture(&build, &rlibs, "conflicting", "good", false);
-    let missing_entry = compile_fixture(&build, &rlibs, "missing_entry", "unused", false);
+    let good = compile_fixture(&build, &dependencies, "good", "good", false);
+    let failing = compile_fixture(&build, &dependencies, "failing", "failing", true);
+    let conflicting = compile_fixture(&build, &dependencies, "conflicting", "good", false);
+    let missing_entry = compile_fixture(&build, &dependencies, "missing_entry", "unused", false);
     let invalid = build.target.join("invalid.so");
     fs::write(&invalid, "not a shared library").unwrap();
 

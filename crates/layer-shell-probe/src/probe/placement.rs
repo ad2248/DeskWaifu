@@ -23,7 +23,7 @@ impl Crop {
     }
 
     #[cfg(feature = "native")]
-    pub(super) fn parts(self) -> (i32, i32, u32, u32) {
+    pub fn parts(self) -> (i32, i32, u32, u32) {
         (self.x, self.y, self.width, self.height)
     }
 
@@ -58,6 +58,10 @@ impl Transform {
             zoom,
             crop,
         })
+    }
+
+    pub fn parts(self) -> (f64, f64, f64, Option<Crop>) {
+        (self.x, self.y, self.zoom, self.crop)
     }
 
     pub(super) fn placement(self) -> Placement {

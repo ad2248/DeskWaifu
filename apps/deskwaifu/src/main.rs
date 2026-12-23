@@ -10,10 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ipc::{AcceptedOperation, OperationStatus, PanelSection, PanelTabs, PanelView};
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const PAPER: u32 = 0xf5f3f8;
 const INK: u32 = 0x272235;
@@ -22,7 +19,7 @@ const MAX_BINDING_QUERIES: usize = 32;
 const BINDING_SCAN_BUDGET: Duration = Duration::from_secs(4);
 
 struct Panel {
-    socket: PathBuf,
+    endpoint: ipc::Endpoint,
     focus: FocusHandle,
     tabs: Vec<ipc::PanelTab>,
     selected: usize,
@@ -49,9 +46,9 @@ impl Panel {
         self.binding_scan = None;
         self.page_bindings.clear();
         self.busy = true;
-        let socket = self.socket.clone();
+        let endpoint = self.endpoint.clone();
         let response = cx.background_spawn(async move {
-            ipc::json_command::<PanelTabs>(&socket, &["panel-tabs".into()])
+            ipc::json_command::<PanelTabs>(&endpoint, &["panel-tabs".into()])
         });
         cx.spawn_in(window, async move |view, cx| {
             let response = response.await;
@@ -104,7 +101,7 @@ impl Panel {
             .filter_map(|index| self.binding_query(index))
             .take(MAX_BINDING_QUERIES)
             .collect();
-        let socket = self.socket.clone();
+        let endpoint = self.endpoint.clone();
         // Keep the scan independent of the selected page and issue only one scan request at a time.
         self.binding_scan = Some(cx.spawn(async move |panel, cx| {
             let deadline = Instant::now() + BINDING_SCAN_BUDGET;
@@ -112,10 +109,10 @@ impl Panel {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let socket = socket.clone();
+                let endpoint = endpoint.clone();
                 let page = cx
                     .background_spawn(async move {
-                        ipc::json_command::<PanelView>(&socket, &args)
+                        ipc::json_command::<PanelView>(&endpoint, &args)
                             .map(|view| bindings::PageBindings::from_view(&view, &plugin))
                     })
                     .await;
@@ -181,9 +178,9 @@ impl Panel {
             return;
         };
         self.busy = true;
-        let socket = self.socket.clone();
+        let endpoint = self.endpoint.clone();
         let response =
-            cx.background_spawn(async move { ipc::json_command::<PanelView>(&socket, &args) });
+            cx.background_spawn(async move { ipc::json_command::<PanelView>(&endpoint, &args) });
         cx.spawn(async move |view, cx| {
             let response = response.await;
             let _ = view.update(cx, |this, cx| {
@@ -230,7 +227,7 @@ impl Panel {
         }
         self.busy = true;
         self.notice = Some("正在执行…".into());
-        let socket = self.socket.clone();
+        let endpoint = self.endpoint.clone();
         let query_args = self.query_args(cx);
         let completion = match source {
             Some(index) => self
@@ -246,8 +243,8 @@ impl Panel {
         let source_query = source
             .filter(|index| *index != self.selected)
             .and_then(|index| self.binding_query(index));
-        let submit_socket = socket.clone();
-        let submitted = cx.background_spawn(async move { ipc::command(&submit_socket, &args) });
+        let submit_endpoint = endpoint.clone();
+        let submitted = cx.background_spawn(async move { ipc::command(&submit_endpoint, &args) });
         cx.spawn(async move |view, cx| {
             let notice = match submitted.await {
                 Ok(output) => match serde_json::from_str::<AcceptedOperation>(&output) {
@@ -271,12 +268,12 @@ impl Panel {
                                 cx.background_executor()
                                     .timer(Duration::from_millis(200))
                                     .await;
-                                let status_socket = socket.clone();
+                                let status_endpoint = endpoint.clone();
                                 let completion = completion.clone();
                                 let status = cx
                                     .background_spawn(async move {
                                         ipc::json_command::<OperationStatus>(
-                                            &status_socket,
+                                            &status_endpoint,
                                             &completion,
                                         )
                                     })
@@ -315,9 +312,9 @@ impl Panel {
             let (response, source_page) = cx
                 .background_spawn(async move {
                     let response =
-                        query_args.map(|args| ipc::json_command::<PanelView>(&socket, &args));
+                        query_args.map(|args| ipc::json_command::<PanelView>(&endpoint, &args));
                     let source_page = source_query.map(|(index, plugin, args)| {
-                        let page = ipc::json_command::<PanelView>(&socket, &args)
+                        let page = ipc::json_command::<PanelView>(&endpoint, &args)
                             .map(|view| bindings::PageBindings::from_view(&view, &plugin))
                             .unwrap_or_default();
                         (index, page)
@@ -547,9 +544,9 @@ fn main() {
         eprintln!("DeskWaifu 控制面板需要 Wayland 会话（WAYLAND_DISPLAY）");
         std::process::exit(1);
     }
-    let socket = std::env::var_os("DESKWAIFU_PANEL_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| ipc::DEFAULT_SOCKET.into());
+    let endpoint = std::env::var_os("DESKWAIFU_PANEL_SOCKET")
+        .map(ipc::Endpoint::new)
+        .unwrap_or_default();
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         // 让原始按键监听器检查自动重复和文本焦点。
@@ -572,7 +569,7 @@ fn main() {
         if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| {
                 let mut panel = Panel {
-                    socket,
+                    endpoint,
                     focus: cx.focus_handle(),
                     tabs: Vec::new(),
                     selected: 0,

@@ -1,8 +1,8 @@
 //! 仓库内部 Rust 动态插件：不承诺稳定 ABI。
 use super::{Runtime, State};
-use deskwaifu_sdk::{PLUGIN_ENTRY_SYMBOL, PluginCreate, PluginId};
-use libloading::Library;
-use std::{fs, path::Path};
+use deskwaifu_os::{load_plugin_library, plugin_libraries};
+use deskwaifu_sdk::PluginId;
+use std::path::Path;
 
 impl Runtime {
     /// 加载一个插件，保留动态库直至整个 runtime 销毁。
@@ -19,23 +19,18 @@ impl Runtime {
         }
         let path = path.as_ref();
         // SAFETY: 调用者保证库及其初始化代码可信且 ABI 兼容。
-        let library = unsafe { Library::new(path) }
-            .map_err(|error| format!("load plugin {}: {error}", path.display()))?;
-        // SAFETY: 调用者保证此符号具有 PluginCreate 的 Rust 签名。
-        let create = unsafe { library.get::<PluginCreate>(PLUGIN_ENTRY_SYMBOL) }
-            .map_err(|error| format!("plugin entry {}: {error}", path.display()))?;
-        let plugin = create();
+        let (library, plugin) = unsafe { load_plugin_library(path)? };
         // 失败时 plugin 在 library 之前销毁；成功后 runtime 字段顺序保证相同次序。
         let id = self.add_boxed(plugin)?;
         self.libraries.push(library);
         Ok(id)
     }
 
-    /// 按文件名排序加载目录中的所有 `.so`；忽略子目录和非 .so 文件。
+    /// 按文件名排序加载目录中的平台动态库；忽略子目录和其他文件。
     /// 任一库加载失败会停止 runtime，不能启动残缺的插件集合。
     ///
     /// # Safety
-    /// 目录及目录内的所有 `.so` 必须满足 `load_plugin` 的安全约束。
+    /// 目录及目录内的所有动态库 必须满足 `load_plugin` 的安全约束。
     /// 动态加载会执行库代码；此目录不应允许不可信用户写入。
     pub unsafe fn load_plugins_from(
         &mut self,
@@ -45,17 +40,7 @@ impl Runtime {
             return Err("plugins must be loaded before start".into());
         }
         let result = (|| {
-            let directory = directory.as_ref();
-            let mut paths = Vec::new();
-            for entry in fs::read_dir(directory)
-                .map_err(|error| format!("plugin directory {}: {error}", directory.display()))?
-            {
-                let path = entry.map_err(|error| error.to_string())?.path();
-                if path.extension().is_some_and(|extension| extension == "so") && path.is_file() {
-                    paths.push(path);
-                }
-            }
-            paths.sort();
+            let paths = plugin_libraries(directory.as_ref())?;
             for path in &paths {
                 // SAFETY: 调用者对整个目录保证相同的可信性和兼容性约束。
                 unsafe { self.load_plugin(path)? };

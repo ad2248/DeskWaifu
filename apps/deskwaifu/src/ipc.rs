@@ -1,13 +1,10 @@
+use deskwaifu_os::ipc_client::{self, RequestError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::time::Duration;
 
-pub const DEFAULT_SOCKET: &str = "/tmp/deskwaifu.socket";
-const MAX_FRAME: usize = 64 * 1024;
+pub use ipc_client::{ConnectionGuard, Endpoint};
+
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
@@ -147,13 +144,16 @@ enum Envelope {
     Error { error: String },
 }
 
-pub fn json_command<T: DeserializeOwned>(socket: &Path, payload: &[String]) -> Result<T, String> {
-    let output = command(socket, payload)?;
+pub fn json_command<T: DeserializeOwned>(
+    endpoint: &Endpoint,
+    payload: &[String],
+) -> Result<T, String> {
+    let output = command(endpoint, payload)?;
     serde_json::from_str(&output).map_err(|error| format!("插件响应无效：{error}"))
 }
 
-pub fn command(socket: &Path, payload: &[String]) -> Result<String, String> {
-    Connection::connect(socket)?
+pub fn command(endpoint: &Endpoint, payload: &[String]) -> Result<String, String> {
+    Connection::connect(endpoint)?
         .command(payload)
         .map_err(|error| error.to_string())
 }
@@ -173,62 +173,40 @@ impl std::fmt::Display for CommandError {
 }
 
 pub struct Connection {
-    socket: std::path::PathBuf,
-    reader: BufReader<UnixStream>,
-}
-
-/// Interrupts an in-flight request when the editing window is closed.
-pub struct ConnectionGuard(UnixStream);
-
-impl Drop for ConnectionGuard {
-    fn drop(&mut self) {
-        let _ = self.0.shutdown(Shutdown::Both);
-    }
+    endpoint: Endpoint,
+    client: ipc_client::Connection,
 }
 
 impl Connection {
-    pub fn connect(socket: &Path) -> Result<Self, String> {
-        let io_error = |error| format!("IPC ({})：{error}", socket.display());
-        let stream = UnixStream::connect(socket).map_err(io_error)?;
-        stream.set_read_timeout(Some(TIMEOUT)).map_err(io_error)?;
-        stream.set_write_timeout(Some(TIMEOUT)).map_err(io_error)?;
+    pub fn connect(endpoint: &Endpoint) -> Result<Self, String> {
+        let client = endpoint
+            .connect(TIMEOUT)
+            .map_err(|error| format!("IPC ({endpoint})：{error}"))?;
         Ok(Self {
-            socket: socket.to_owned(),
-            reader: BufReader::new(stream),
+            endpoint: endpoint.clone(),
+            client,
         })
     }
 
     pub fn guard(&self) -> Result<ConnectionGuard, String> {
-        self.reader
-            .get_ref()
-            .try_clone()
-            .map(ConnectionGuard)
-            .map_err(|error| error.to_string())
+        self.client.guard().map_err(|error| error.to_string())
     }
 
     pub fn command(&mut self, payload: &[String]) -> Result<String, CommandError> {
-        let io_error =
-            |error| CommandError::Connection(format!("IPC ({})：{error}", self.socket.display()));
-        let mut frame =
-            serde_json::to_vec(&serde_json::json!({"source": "cli", "payload": payload}))
-                .map_err(|error| CommandError::Rejected(error.to_string()))?;
-        if frame.len() > MAX_FRAME {
-            return Err(CommandError::Rejected("IPC 请求超过 64 KiB".into()));
-        }
-        frame.push(b'\n');
-        self.reader.get_mut().write_all(&frame).map_err(io_error)?;
-        frame.clear();
-        self.reader
-            .by_ref()
-            .take((MAX_FRAME + 1) as u64)
-            .read_until(b'\n', &mut frame)
-            .map_err(io_error)?;
-        if frame.pop() != Some(b'\n') {
-            return Err(CommandError::Connection("IPC 响应超长或缺少换行符".into()));
-        }
-        match serde_json::from_slice(&frame)
-            .map_err(|error| CommandError::Connection(format!("IPC 响应无效：{error}")))?
-        {
+        let envelope = self.client.request(payload).map_err(|error| match error {
+            RequestError::Encode(error) => CommandError::Rejected(error.to_string()),
+            RequestError::RequestTooLarge => CommandError::Rejected("IPC 请求超过 64 KiB".into()),
+            RequestError::Io(error) => {
+                CommandError::Connection(format!("IPC ({})：{error}", self.endpoint))
+            }
+            RequestError::InvalidFrame => {
+                CommandError::Connection("IPC 响应超长或缺少换行符".into())
+            }
+            RequestError::Decode(error) => {
+                CommandError::Connection(format!("IPC 响应无效：{error}"))
+            }
+        })?;
+        match envelope {
             Envelope::Ok { output } => Ok(output),
             Envelope::Error { error } => Err(CommandError::Rejected(error)),
         }

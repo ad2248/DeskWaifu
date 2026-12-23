@@ -1,6 +1,6 @@
 # IPC 与外部控制
 
-宿主监听 `/tmp/deskwaifu.socket`，权限为 `0600`。`deskwaifucli` 和控制面板使用同一宿主协议。CLI 的 `--help` 可离线使用，插件命令由正在运行的宿主分派。固定路径同一时间只能由一个实例绑定。启动不会覆盖已有路径，正常退出会清理自己绑定的 socket。 [宿主](<../../crates/os/src/host.rs>) · [独立 CLI](<../../apps/deskwaifucli/src/main.rs>)
+宿主监听 `/tmp/deskwaifu.socket`，权限为 `0600`。`deskwaifucli` 和控制面板使用同一宿主协议。CLI 的 `--help` 可离线使用，插件命令由正在运行的宿主分派。固定路径同一时间只能由一个实例绑定。启动不会覆盖已有路径，正常退出会清理自己绑定的 socket。 [Runtime 主循环](<../../crates/runtime/src/application.rs>) · [独立 CLI](<../../apps/deskwaifucli/src/main.rs>)
 
 以 LF 分隔 UTF-8 JSON，每行一个完整信封。请求只支持 `source: "cli"`，`payload` 必须为字符串数组。第一个元素是已注册的命令名，余下参数原样传入插件。额外信封字段、错误类型和未知来源被拒绝。
 

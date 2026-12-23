@@ -168,10 +168,9 @@ fn catalog_returns_sorted_paths_through_runtime_dispatch() {
     runtime.stop().unwrap();
 }
 
-#[cfg(not(all(target_os = "linux", feature = "native")))]
 #[test]
-fn default_build_reports_unavailable() {
-    // 无 SDK 时插件仍能启动及查询状态，所有变更命令都明确拒绝受理。
+fn missing_overlay_capability_reports_unavailable() {
+    // 宿主未注入覆盖层时，查询仍返回快照，变更命令明确拒绝受理。
     let mut runtime = runtime();
     for command in ["status", "motions", "expressions"] {
         let result = runtime
@@ -197,5 +196,70 @@ fn default_build_reports_unavailable() {
             Err(UNAVAILABLE.into())
         );
     }
+    runtime.stop().unwrap();
+}
+
+#[test]
+fn only_native_mode_requests_overlay_through_host() {
+    use deskwaifu_sdk::{
+        AudioStream, ClipboardWriteError, LocalFuture, OsError, OsServices,
+        desktop::{DesktopOverlay, OverlayCatalog, OverlaySettings},
+    };
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    #[derive(Default)]
+    struct OsStub(Cell<u32>);
+
+    impl OsServices for OsStub {
+        fn open_overlay(
+            &self,
+            settings: OverlaySettings,
+            _: OverlayCatalog,
+        ) -> Result<Box<dyn DesktopOverlay>, String> {
+            assert_eq!(settings.requested_gpu, "auto");
+            assert_eq!(settings.global_gaze, cfg!(feature = "kwin-cursor"));
+            self.0.set(self.0.get() + 1);
+            Err("injected host overlay error".into())
+        }
+
+        fn capture_audio(&self, _: Duration) -> LocalFuture<'_, Result<AudioStream, OsError>> {
+            unreachable!()
+        }
+
+        fn read_clipboard_text(&self) -> LocalFuture<'_, Result<Option<String>, OsError>> {
+            unreachable!()
+        }
+
+        fn write_clipboard_text(
+            &self,
+            _: String,
+        ) -> LocalFuture<'_, Result<(), ClipboardWriteError>> {
+            unreachable!()
+        }
+    }
+
+    let os = Rc::new(OsStub::default());
+    let mut runtime = Runtime::new(16);
+    runtime.set_os_services(os.clone()).unwrap();
+    runtime.add(TerminalPlugin::default()).unwrap();
+    runtime.start().unwrap();
+    assert_eq!(os.0.get(), 0);
+
+    let native = cfg!(feature = "native");
+    let error = if native {
+        "injected host overlay error"
+    } else {
+        UNAVAILABLE
+    };
+    let snapshot = runtime
+        .dispatch_command(&argv(&["terminal", "status"]))
+        .unwrap();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["snapshot"]["error"], error);
+    assert_eq!(
+        runtime.dispatch_command(&argv(&["terminal", "show"])),
+        Err(error.into())
+    );
+    assert_eq!(os.0.get(), u32::from(native));
     runtime.stop().unwrap();
 }

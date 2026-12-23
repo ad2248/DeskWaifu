@@ -68,14 +68,14 @@ impl Plugin for Probe {
     }
 }
 
-fn server() -> Server {
+fn server() -> (Server, std::path::PathBuf) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "deskwaifu-async-{}-{}.socket",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    Server::bind(path).unwrap()
+    (Server::bind(&path).unwrap(), path)
 }
 
 fn runtime(fail_tick: bool) -> (Runtime, Rc<RefCell<Vec<&'static str>>>) {
@@ -96,7 +96,7 @@ fn runtime(fail_tick: bool) -> (Runtime, Rc<RefCell<Vec<&'static str>>>) {
 async fn idle_host_waits_without_periodic_polling() {
     let mut runtime = Runtime::new(16);
     runtime.start().unwrap();
-    let mut server = server();
+    let (mut server, _) = server();
     let polls = std::cell::Cell::new(0);
     let sleep = tokio::time::sleep(Duration::from_secs(60));
     tokio::pin!(sleep);
@@ -117,7 +117,7 @@ async fn idle_host_waits_without_periodic_polling() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn async_loop_keeps_non_send_plugins_on_the_calling_thread() {
     let (mut runtime, events) = runtime(false);
-    let mut server = server();
+    let (mut server, _) = server();
     // 虚拟时间自动推进：若主循环阻塞休眠而不让出执行器，此测试无法完成。
     run_loop(
         &mut runtime,
@@ -136,7 +136,7 @@ async fn async_loop_keeps_non_send_plugins_on_the_calling_thread() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn async_loop_propagates_tick_errors_and_stops_plugins_once() {
     let (mut runtime, events) = runtime(true);
-    let mut server = server();
+    let (mut server, _) = server();
     let error = run_loop(&mut runtime, &mut server, std::future::pending())
         .await
         .unwrap_err();
@@ -223,7 +223,7 @@ impl Plugin for ClipboardProbe {
 // 测试方法：用 Notify 挂起剪贴板替身，从真实 Unix socket 查询状态并再次触发，释放任务后检查完成状态。
 #[tokio::test(flavor = "current_thread")]
 async fn commands_remain_responsive_while_local_os_future_is_pending() {
-    use crate::{Request, Response};
+    use deskwaifu_os::{Request, Response};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::Notify;
@@ -254,8 +254,7 @@ async fn commands_remain_responsive_while_local_os_future_is_pending() {
         })
         .unwrap();
     runtime.start().unwrap();
-    let mut server = server();
-    let path = server.path.clone();
+    let (mut server, path) = server();
     let client = async {
         let mut peer = BufReader::new(UnixStream::connect(path).await.unwrap());
         assert!(
@@ -350,7 +349,7 @@ impl Plugin for ConnectionOwner {
 // 通过两个真实 socket 验证持久连接的身份、EOF 后的所有权交接和退出时的清理。
 #[tokio::test]
 async fn connection_owner_is_released_on_eof_and_host_exit() {
-    use crate::Response;
+    use deskwaifu_os::Response;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::Notify;
@@ -383,8 +382,7 @@ async fn connection_owner_is_released_on_eof_and_host_exit() {
             runtime.dispatch_command(&["claim".into()]),
             Err("connection required".into())
         );
-        let mut server = server();
-        let path = server.path.clone();
+        let (mut server, path) = server();
         let client = async {
             let mut first = BufReader::new(UnixStream::connect(&path).await.unwrap());
             let mut second = BufReader::new(UnixStream::connect(&path).await.unwrap());
@@ -416,6 +414,13 @@ async fn connection_owner_is_released_on_eof_and_host_exit() {
             }
             // 保持第二个客户端存活，直到宿主主动关闭该连接。
             released.notified().await;
+            let mut byte = [0];
+            assert_eq!(
+                tokio::io::AsyncReadExt::read(&mut second, &mut byte)
+                    .await
+                    .unwrap(),
+                0
+            );
             [first_id, second_id].map(|id| ConnectionId(id.parse().unwrap()))
         };
         let (result, ids) = tokio::time::timeout(Duration::from_secs(2), async {
@@ -427,7 +432,6 @@ async fn connection_owner_is_released_on_eof_and_host_exit() {
         .await
         .unwrap();
         assert_eq!(*disconnected.borrow(), ids);
-        assert!(server.clients.is_empty());
         if fatal {
             assert_eq!(result.unwrap_err(), "connection-owner tick: tick failed");
         } else {

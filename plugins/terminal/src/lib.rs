@@ -5,41 +5,21 @@ use deskwaifu_sdk::{
 };
 use serde::Serialize;
 
-mod catalog;
-#[cfg(all(target_os = "linux", feature = "native"))]
-mod compositor;
-#[cfg(all(target_os = "linux", feature = "kwin-cursor"))]
-mod kwin_cursor;
+#[cfg(any(test, not(feature = "native")))]
+use deskwaifu_sdk::desktop::OVERLAY_UNAVAILABLE as UNAVAILABLE;
+#[cfg(feature = "native")]
+use deskwaifu_sdk::{
+    ConnectionId,
+    desktop::{Crop, DesktopOverlay, OverlayCommand as Command, OverlaySettings, Transform},
+};
 
-#[cfg(all(target_os = "linux", feature = "native"))]
-fn global_gaze() -> Option<layer_shell_probe::GlobalGaze> {
-    #[cfg(feature = "kwin-cursor")]
-    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
-        desktop
-            .split(':')
-            .any(|name| name.eq_ignore_ascii_case("KDE"))
-    }) {
-        let mut provider = None;
-        return Some(Box::new(move |connector, (width, height)| {
-            let cursor = provider.get_or_insert_with(|| kwin_cursor::KWinCursor::start().ok());
-            let cursor = cursor.as_ref()?;
-            cursor.set_output(connector);
-            cursor.local_position(width, height)
-        }));
-    }
-    None
-}
+mod catalog;
 mod panel;
+#[cfg(test)]
+mod tests;
 mod vtube;
 
-#[cfg(all(target_os = "linux", feature = "native"))]
-use deskwaifu_sdk::ConnectionId;
-#[cfg(all(target_os = "linux", feature = "native"))]
-use layer_shell_probe::{Command, Crop, Transform, Worker};
-
 const INVALID_ARGUMENTS: &str = "invalid_arguments";
-#[cfg(not(all(target_os = "linux", feature = "native")))]
-const UNAVAILABLE: &str = "terminal native support is unavailable";
 
 type ClipArgs = (i32, i32, u32, u32);
 
@@ -215,7 +195,7 @@ fn response(
     .map_err(|error| format!("terminal status serialization failed: {error}"))
 }
 
-// Keep the snapshot shape consistent with the native backend when there is no worker.
+// Keep the snapshot shape consistent with the native backend when there is no overlay.
 fn unavailable_snapshot(error: &str) -> serde_json::Value {
     serde_json::json!({
         "state": "unavailable",
@@ -264,33 +244,33 @@ fn valid_gpu_selector(value: &str) -> bool {
 struct TerminalPlugin {
     model_directory: Option<String>,
     gpu: String,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     startup_gpu: String,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     startup_model: Option<String>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     startup_output: Option<String>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     last_wheel_save: Option<std::time::Instant>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     last_screen_save: Option<u64>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     last_output_save: Option<u64>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     wheel_save_error: Option<String>,
     opacity: f64,
     hover_opacity: Option<f64>,
     mouse_look_radius: Option<f64>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     animate: bool,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     expression_timeout: Option<f32>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     transform: Transform,
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     registered_owner: Option<ConnectionId>,
-    #[cfg(all(target_os = "linux", feature = "native"))]
-    worker: Option<Result<Worker, String>>,
+    #[cfg(feature = "native")]
+    overlay: Option<Result<Box<dyn DesktopOverlay>, String>>,
 }
 
 impl Default for TerminalPlugin {
@@ -298,58 +278,62 @@ impl Default for TerminalPlugin {
         Self {
             model_directory: None,
             gpu: "auto".to_owned(),
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             startup_gpu: "auto".to_owned(),
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             startup_model: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             startup_output: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             last_wheel_save: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             last_screen_save: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             last_output_save: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             wheel_save_error: None,
             opacity: 1.0,
             hover_opacity: None,
             mouse_look_radius: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             animate: true,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             expression_timeout: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             transform: Transform::default(),
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             registered_owner: None,
-            #[cfg(all(target_os = "linux", feature = "native"))]
-            worker: None,
+            #[cfg(feature = "native")]
+            overlay: None,
         }
     }
 }
 
 impl TerminalPlugin {
-    fn dispatch(&mut self, request: Request<'_>) -> Result<String, String> {
+    fn dispatch(&mut self, request: Request<'_>, cx: &Context<'_>) -> Result<String, String> {
         match request {
             Request::Catalog(directory) => {
                 catalog::response(directory, self.model_directory.as_deref())
             }
             Request::Panel(directory) => {
                 let catalog = catalog::response(directory, self.model_directory.as_deref());
-                let status = self.dispatch_overlay(Request::Status)?;
+                let status = self.dispatch_overlay(Request::Status, cx)?;
                 panel::describe(catalog, &status)
             }
-            _ => self.dispatch_overlay(request),
+            _ => self.dispatch_overlay(request, cx),
         }
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
-    fn dispatch_overlay(&mut self, request: Request<'_>) -> Result<String, String> {
-        let worker = match self.worker.get_or_insert_with(|| {
+    #[cfg(feature = "native")]
+    fn dispatch_overlay(
+        &mut self,
+        request: Request<'_>,
+        cx: &Context<'_>,
+    ) -> Result<String, String> {
+        let overlay = match self.overlay.get_or_insert_with(|| {
             let configured_root = self.model_directory.clone();
-            Worker::start(
-                layer_shell_probe::WorkerSettings {
+            cx.os().open_overlay(
+                OverlaySettings {
                     opacity: self.opacity,
                     hover_opacity: self.hover_opacity,
                     transform: self.transform,
@@ -358,30 +342,15 @@ impl TerminalPlugin {
                     animate: self.animate,
                     expression_timeout: self.expression_timeout,
                     startup_output: self.startup_output.clone(),
+                    global_gaze: cfg!(feature = "kwin-cursor"),
                 },
-                move || {
+                Box::new(move || {
                     catalog::models(configured_root.as_deref())
                         .map(|models| models.into_iter().map(Into::into).collect())
-                },
-                (
-                    || compositor::focused_output().map_err(|error| error.to_string()),
-                    || match compositor::hyprland_pointer() {
-                        Ok(sample) => Ok(Some(layer_shell_probe::DragOutput {
-                            connector: sample.output,
-                            pointer: (f64::from(sample.position.0), f64::from(sample.position.1)),
-                            origin: (
-                                f64::from(sample.output_origin.0),
-                                f64::from(sample.output_origin.1),
-                            ),
-                        })),
-                        Err(compositor::FocusedOutputError::Unsupported) => Ok(None),
-                        Err(error) => Err(error.to_string()),
-                    },
-                    global_gaze(),
-                ),
+                }),
             )
         }) {
-            Ok(worker) => worker,
+            Ok(overlay) => overlay,
             Err(error)
                 if matches!(
                     request,
@@ -395,7 +364,7 @@ impl TerminalPlugin {
         let command = match request {
             Request::Status | Request::Motions | Request::Expressions | Request::Outputs => {
                 let mut snapshot =
-                    serde_json::to_value(worker.status()).map_err(|error| error.to_string())?;
+                    serde_json::to_value(overlay.status()).map_err(|error| error.to_string())?;
                 snapshot["configured_gpu"] = serde_json::json!(self.gpu);
                 snapshot["restart_required"] = serde_json::json!(self.gpu != self.startup_gpu);
                 snapshot["transform_save_error"] = serde_json::json!(self.wheel_save_error);
@@ -411,7 +380,7 @@ impl TerminalPlugin {
             },
             Request::Expression(name) => Command::Expression(name.into()),
             Request::ToggleExpression { session, id } => {
-                let status = worker.status();
+                let status = overlay.status();
                 if status.session != session || status.model.is_none() {
                     return Err("model session changed before the shortcut could run".into());
                 }
@@ -443,9 +412,9 @@ impl TerminalPlugin {
             Request::Output(name) => Command::Output(name.map(str::to_owned)),
             Request::Opacity(value) => Command::Opacity(value),
             Request::HoverOpacity(value) => Command::HoverOpacity(value),
-            Request::Crop(rect) => Command::Crop(
-                rect.and_then(|(x, y, w, h)| layer_shell_probe::Crop::new(x, y, w, h)),
-            ),
+            Request::Crop(rect) => {
+                Command::Crop(rect.and_then(|(x, y, w, h)| Crop::new(x, y, w, h)))
+            }
             Request::Transform(x, y, zoom, rect) => {
                 Command::Transform(checked_transform(x, y, zoom, rect)?)
             }
@@ -453,21 +422,21 @@ impl TerminalPlugin {
                 unreachable!("handled separately")
             }
         };
-        let id = worker.submit(command)?;
-        response(Some(id), worker.status())
+        let id = overlay.submit(command)?;
+        response(Some(id), overlay.status())
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn edit(&mut self, edit: Edit, cx: &mut Context<'_>) -> Result<String, String> {
         let owner = cx
             .connection_id()
             .ok_or("transform editing requires a persistent connection")?;
-        let worker = self
-            .worker
+        let overlay = self
+            .overlay
             .as_mut()
-            .and_then(|worker| worker.as_mut().ok())
+            .and_then(|overlay| overlay.as_mut().ok())
             .ok_or("no model is loaded")?;
-        let status = worker.status();
+        let status = overlay.status();
         if status.state != "ready" {
             return Err("terminal worker is not ready".into());
         }
@@ -491,19 +460,19 @@ impl TerminalPlugin {
                 Command::EndTransform { owner: owner.0, apply: true }
             }
         };
-        let id = worker.submit(command)?;
+        let id = overlay.submit(command)?;
         if matches!(edit, Edit::Begin) {
             self.registered_owner = Some(owner);
         }
-        response(Some(id), worker.status())
+        response(Some(id), overlay.status())
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn save_screen_transform(&mut self, cx: &mut Context<'_>) {
-        let Some(Ok(worker)) = self.worker.as_mut() else {
+        let Some(Ok(overlay)) = self.overlay.as_mut() else {
             return;
         };
-        let status = worker.status();
+        let status = overlay.status();
         let Some(save) = status
             .screen_save
             .filter(|save| Some(save.id) != self.last_screen_save)
@@ -518,15 +487,15 @@ impl TerminalPlugin {
         if let Err(error) = &result {
             eprintln!("terminal screen edit save: {error}");
         }
-        worker.finish_screen_save(save.id, result.err());
+        overlay.finish_screen_save(save.id, result.err());
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn save_output(&mut self, cx: &mut Context<'_>) {
-        let Some(Ok(worker)) = self.worker.as_mut() else {
+        let Some(Ok(overlay)) = self.overlay.as_mut() else {
             return;
         };
-        let Some(save) = worker
+        let Some(save) = overlay
             .status()
             .output_save
             .filter(|save| Some(save.id) != self.last_output_save)
@@ -545,16 +514,16 @@ impl TerminalPlugin {
             self.transform = save.transform;
             self.startup_output = save.output;
         }
-        worker.finish_output_save(save.id, result.err());
+        overlay.finish_output_save(save.id, result.err());
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn save_wheel_transform(&mut self, cx: &mut Context<'_>, retry: bool) -> Result<(), String> {
         let Some(status) = self
-            .worker
+            .overlay
             .as_ref()
-            .and_then(|worker| worker.as_ref().ok())
-            .map(Worker::status)
+            .and_then(|overlay| overlay.as_ref().ok())
+            .map(|overlay| overlay.status())
         else {
             return if retry {
                 Err("no overlay is running".into())
@@ -599,8 +568,12 @@ impl TerminalPlugin {
         result
     }
 
-    #[cfg(not(all(target_os = "linux", feature = "native")))]
-    fn dispatch_overlay(&mut self, request: Request<'_>) -> Result<String, String> {
+    #[cfg(not(feature = "native"))]
+    fn dispatch_overlay(
+        &mut self,
+        request: Request<'_>,
+        _cx: &Context<'_>,
+    ) -> Result<String, String> {
         match request {
             Request::Status | Request::Motions | Request::Expressions | Request::Outputs => {
                 response(None, unavailable_snapshot(UNAVAILABLE))
@@ -610,14 +583,14 @@ impl TerminalPlugin {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "native"))]
+#[cfg(feature = "native")]
 fn persist_transform(cx: &mut Context<'_>, transform: Transform) -> Result<(), String> {
     let mut section = cx.config().unwrap_or_else(|| serde_json::json!({}));
     section["transform"] = serde_json::to_value(transform).map_err(|error| error.to_string())?;
     cx.replace_config(section)
 }
 
-#[cfg(all(target_os = "linux", feature = "native"))]
+#[cfg(feature = "native")]
 fn checked_transform(
     x: f64,
     y: f64,
@@ -630,7 +603,7 @@ fn checked_transform(
     Transform::new(x, y, zoom, clip).ok_or_else(|| INVALID_ARGUMENTS.into())
 }
 
-#[cfg(all(target_os = "linux", feature = "native"))]
+#[cfg(feature = "native")]
 fn config_transform(value: &serde_json::Value) -> Option<Transform> {
     let crop = match &value["crop"] {
         serde_json::Value::Null => None,
@@ -661,7 +634,7 @@ impl Plugin for TerminalPlugin {
             let config = config
                 .as_object()
                 .ok_or("terminal configuration must be an object")?;
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             if let Some(transform) = config.get("transform") {
                 self.transform = config_transform(transform).ok_or("invalid transform")?;
             }
@@ -692,7 +665,7 @@ impl Plugin for TerminalPlugin {
                         .ok_or("invalid mouse_look_radius")?,
                 );
             }
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             if let Some(path) = config.get("startup_model").filter(|value| !value.is_null()) {
                 self.startup_model = Some(
                     path.as_str()
@@ -710,13 +683,13 @@ impl Plugin for TerminalPlugin {
                     .ok_or("invalid terminal GPU selector")?
                     .to_owned();
             }
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             if let Some(animate) = config.get("animate") {
                 self.animate = animate
                     .as_bool()
                     .ok_or("terminal animate must be a boolean")?;
             }
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             if let Some(output) = config.get("output").filter(|value| !value.is_null()) {
                 self.startup_output = Some(
                     output
@@ -730,7 +703,7 @@ impl Plugin for TerminalPlugin {
                         .to_owned(),
                 );
             }
-            #[cfg(all(target_os = "linux", feature = "native"))]
+            #[cfg(feature = "native")]
             if let Some(value) = config.get("emotion_timeout") {
                 let seconds = value
                     .as_f64()
@@ -748,7 +721,7 @@ impl Plugin for TerminalPlugin {
                 );
             }
         }
-        #[cfg(all(target_os = "linux", feature = "native"))]
+        #[cfg(feature = "native")]
         self.startup_gpu.clone_from(&self.gpu);
         cx.register_command(
             "terminal",
@@ -802,22 +775,22 @@ impl Plugin for TerminalPlugin {
         })
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
-    fn start(&mut self, _: &mut Context<'_>) -> PluginResult {
+    #[cfg(feature = "native")]
+    fn start(&mut self, cx: &mut Context<'_>) -> PluginResult {
         if let Some(path) = self.startup_model.take()
-            && let Err(error) = self.dispatch_overlay(Request::Load(&path))
+            && let Err(error) = self.dispatch_overlay(Request::Load(&path), cx)
         {
             eprintln!("terminal startup model: {error}");
         }
         Ok(())
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn tick_interval(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_millis(250))
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn tick(&mut self, cx: &mut Context<'_>) -> PluginResult {
         self.save_output(cx);
         self.save_screen_transform(cx);
@@ -837,11 +810,11 @@ impl Plugin for TerminalPlugin {
             return Err(format!("unhandled command: {name}"));
         }
         let request = Request::parse(args)?;
-        #[cfg(not(all(target_os = "linux", feature = "native")))]
+        #[cfg(not(feature = "native"))]
         if matches!(request, Request::Gpu(_)) {
             return Err(UNAVAILABLE.into());
         }
-        #[cfg(all(target_os = "linux", feature = "native"))]
+        #[cfg(feature = "native")]
         if let Request::Gpu(selector) = request {
             if let Some(selector) = selector {
                 let mut section = cx.config().unwrap_or_else(|| serde_json::json!({}));
@@ -849,40 +822,38 @@ impl Plugin for TerminalPlugin {
                 cx.replace_config(section)?;
                 self.gpu = selector.to_owned();
             }
-            return self.dispatch_overlay(Request::Status);
+            return self.dispatch_overlay(Request::Status, cx);
         }
-        #[cfg(all(target_os = "linux", feature = "native"))]
+        #[cfg(feature = "native")]
         if matches!(request, Request::SaveTransform) {
             self.save_wheel_transform(cx, true)?;
-            return self.dispatch_overlay(Request::Status);
+            return self.dispatch_overlay(Request::Status, cx);
         }
-        #[cfg(all(target_os = "linux", feature = "native"))]
+        #[cfg(feature = "native")]
         if let Request::Edit(edit) = request {
             return self.edit(edit, cx);
         }
-        #[cfg(not(all(target_os = "linux", feature = "native")))]
-        let _ = cx;
-        self.dispatch(request)
+        self.dispatch(request, cx)
     }
 
     fn on_message(&mut self, _message: &Message, _cx: &mut Context<'_>) -> PluginResult {
         Ok(())
     }
 
-    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[cfg(feature = "native")]
     fn on_disconnect(&mut self, connection: ConnectionId, _: &mut Context<'_>) {
         if self.registered_owner == Some(connection) {
             self.registered_owner = None;
-            if let Some(Ok(worker)) = &mut self.worker {
-                worker.cancel_disconnected_edit(connection.0);
+            if let Some(Ok(overlay)) = &mut self.overlay {
+                overlay.cancel_disconnected_edit(connection.0);
             }
         }
     }
 
     fn stop(&mut self, _cx: &mut Context<'_>) -> PluginResult {
-        // Dropping the worker signals shutdown independently of the command queue and joins it.
-        #[cfg(all(target_os = "linux", feature = "native"))]
-        drop(self.worker.take());
+        // Dropping the overlay signals shutdown independently of the command queue and joins it.
+        #[cfg(feature = "native")]
+        drop(self.overlay.take());
         Ok(())
     }
 }

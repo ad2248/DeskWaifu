@@ -1,4 +1,6 @@
-//! 单线程、有界 FIFO 的进程内插件运行时，不依赖 Qt 或异步执行器。
+//! 单线程应用主循环和进程内插件运行时。
+mod application;
+pub use application::run;
 use deskwaifu_sdk::{
     Command, ConnectionId, Context, Host, LocalFuture, Message, OsServices, PanelTab, Plugin,
     PluginId, PluginResult, PublishError,
@@ -201,7 +203,7 @@ pub struct Runtime {
     elapsed: Duration,
     commands: Commands,
     // 必须最后释放：实例、队列负载和任务的析构代码都可能位于动态库。
-    libraries: Vec<libloading::Library>,
+    libraries: Vec<deskwaifu_os::PluginLibrary>,
 }
 
 impl Runtime {

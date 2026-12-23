@@ -27,9 +27,9 @@ DeskWaifu 是面向 Linux Wayland 的桌宠应用。Rust workspace 提供宿主�
 
 - `Context::register_command(name, help)` 在初始化期间登记命令名与帮助。运行时将命令分派到所属插件实例的 `Plugin::on_command`，参数原样传入。重复命令和保留的 `help` 被拒绝。内建 `help` 对齐显示所有已注册命令及多行帮助。
 
-`apps/deskwaifud` 仅负责启动主线程上的 Tokio `current_thread` 异步上下文、加载插件并调用 `deskwaifu_os::run`。`crates/os` 负责绑定和监听 socket、启动与停止插件，在该主线程上执行异步主循环、插件回调与 IPC 命令派发；按 socket 就绪事件处理 IPC，并根据插件下一次到期时间推进插件时钟；无消息、无周期任务时挂起等待，繁忙时跳过错过的 tick，收到 SIGINT / SIGTERM 后停止插件并清理 socket。插件回调仍为同步接口，不应阻塞主线程。
+`deskwaifud` 的入口调用 `deskwaifu_runtime::run()`。Runtime 在主线程运行异步主循环，装配配置和插件，响应 IPC、定时期限、本地任务及退出通知。OS 模块提供 IPC 传输、退出信号、安全配置文件操作、动态库装载和系统服务。插件通过 SDK 实现业务回调，回调在 Runtime 主线程上执行。 [程序架构](<关键设计/程序架构.md>)
 
-`Context::spawn_local` 提交异步任务，由宿主在主线程驱动。退出时，运行时先丢弃未完成的任务，再调用插件的 `stop`。SDK 与 runtime 本身不依赖 Tokio。
+`Context::spawn_local` 提交异步任务，由宿主在主线程驱动。退出时，运行时先丢弃未完成的任务，再调用插件的 `stop`。SDK 接口使用标准 Future 和 Stream。
 
 ## 运行平台与测试插件
 

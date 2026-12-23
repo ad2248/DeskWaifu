@@ -2,6 +2,7 @@
 //! 不提供稳定 ABI；只加载可信插件。
 use std::{any::Any, any::TypeId, future::Future, rc::Rc, sync::Arc, time::Duration};
 
+pub mod desktop;
 mod os;
 pub use os::{AudioStream, ClipboardWriteError, LocalFuture, OsError, OsServices};
 

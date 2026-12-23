@@ -4,15 +4,22 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+terminal-native = ["deskwaifu-os/terminal-native"]
+terminal-kwin-cursor = ["terminal-native", "deskwaifu-os/terminal-kwin-cursor"]
+
 [dependencies]
-libloading = "0.8"
 deskwaifu-sdk.workspace = true
+deskwaifu-os = { path = "../os" }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 serde_json = "1"
 jsonc-parser = "0.26.3"
-libc = "0.2"
+
+[dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
 
 [lints]
 workspace = true

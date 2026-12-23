@@ -39,8 +39,8 @@ podman run --rm --network none -v "$SOURCE_DIR:/source:ro" "$image" bash -ceu '
     terminal_plugin="$CARGO_TARGET_DIR/debug/libdeskwaifu_terminal.so"
     test -f "$terminal_plugin"
     # Verify the direct sd-bus link. The offscreen test exercises the Vulkan loader at runtime.
-    terminal_libraries=$(LC_ALL=C readelf -d "$terminal_plugin")
-    grep -E "\(NEEDED\).*\[libsystemd\.so\.0\]" <<< "$terminal_libraries"
+    daemon_libraries=$(LC_ALL=C readelf -d "$CARGO_TARGET_DIR/debug/deskwaifud")
+    grep -E "\(NEEDED\).*\[libsystemd\.so\.0\]" <<< "$daemon_libraries"
     lvp_icd=/usr/share/vulkan/icd.d/lvp_icd.json
     test -r "$lvp_icd"
     env -u DISPLAY -u WAYLAND_DISPLAY VK_DRIVER_FILES="$lvp_icd" \

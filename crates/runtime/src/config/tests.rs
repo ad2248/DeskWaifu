@@ -1,10 +1,11 @@
 use super::*;
 use serde_json::json;
 use std::os::unix::{fs::symlink, net::UnixListener};
+use std::{fs, os::unix::fs::PermissionsExt};
 
 fn write_private(path: &Path, bytes: impl AsRef<[u8]>) {
     fs::write(path, bytes).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_MODE)).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]

@@ -1,18 +1,27 @@
-//! Unix 平台宿主与私有 JSON IPC；负责监听 socket、运行时调度及退出清理。
+//! 平台系统服务、进程退出通知与 Unix JSON IPC。
 #![cfg(unix)]
 
 mod async_server;
 mod audio_input;
 mod clipboard;
-mod host;
+mod config_file;
+#[cfg(all(target_os = "linux", feature = "terminal-native"))]
+mod desktop;
+pub mod ipc_client;
+#[allow(unsafe_code)]
+mod plugin_library;
+mod process;
 mod services;
-pub use host::run;
+pub use config_file::{config_path, read_config, write_config};
+pub use plugin_library::{PluginLibrary, load_plugin_library, plugin_directory, plugin_libraries};
+pub use process::shutdown_signal;
+pub use services::PlatformServices;
 
 use deskwaifu_sdk::ConnectionId;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     os::unix::{
         fs::{MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -312,28 +321,5 @@ impl Drop for Server {
 /// CLI 每次调用建立一个连接，发送一条请求并等待一条响应。
 /// 读写分别使用 CLIENT_TIMEOUT；这不是命令执行截止时间。
 pub fn call(path: impl AsRef<Path>, payload: Vec<String>) -> io::Result<Response> {
-    let mut frame = serde_json::to_vec(&Request::cli(payload))?;
-    if frame.len() > MAX_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "request exceeds 64 KiB",
-        ));
-    }
-    frame.push(b'\n');
-    let mut stream = UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
-    stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
-    stream.write_all(&frame)?;
-    let mut response = Vec::new();
-    BufReader::new(stream)
-        .take((MAX_FRAME_BYTES + 2) as u64)
-        .read_until(b'\n', &mut response)?;
-    if response.last() != Some(&b'\n') || response.len() > MAX_FRAME_BYTES + 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid or oversized IPC response",
-        ));
-    }
-    serde_json::from_slice(&response)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    ipc_client::call(path, payload)
 }

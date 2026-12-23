@@ -4,10 +4,16 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["terminal-kwin-cursor"]
+terminal-native = ["deskwaifu-runtime/terminal-native"]
+terminal-kwin-cursor = ["terminal-native", "deskwaifu-runtime/terminal-kwin-cursor"]
+
 [dependencies]
-deskwaifu-os = { path = "../../crates/os" }
-tokio = { version = "1", features = ["macros", "rt"] }
 deskwaifu-runtime.workspace = true
+
+[dev-dependencies]
+deskwaifu-os = { path = "../../crates/os" }
 
 [lints]
 workspace = true

@@ -1,15 +1,22 @@
-//! 平台宿主：监听 socket、驱动插件运行时，并在退出时清理资源。
-use crate::{SOCKET_PATH, Server, services::PlatformServices};
-use deskwaifu_runtime::Runtime;
+//! 装配应用并在主线程驱动插件、IPC 和退出流程。
+use crate::Runtime;
+use deskwaifu_os::{PlatformServices, SOCKET_PATH, Server};
 use std::{
     cell::RefCell,
     future::{Future, poll_fn},
     rc::Rc,
 };
-use tokio::{
-    signal::unix::{SignalKind, signal},
-    time::Instant,
-};
+use tokio::time::Instant;
+
+// 仅加载可执行文件旁由同一仓库构建、由用户部署的可信插件。
+#[allow(unsafe_code)]
+fn load_plugins(runtime: &mut Runtime) -> Result<(), String> {
+    let directory = deskwaifu_os::plugin_directory()?;
+    // SAFETY: 本项目不承诺跨版本 ABI。部署约定要求插件与宿主同工具链同代码构建，
+    // 安装目录只包含可信插件；不能加载下载的任意 .so。
+    unsafe { runtime.load_plugins_from(&directory)? };
+    Ok(())
+}
 
 async fn run_loop(
     runtime: &mut Runtime,
@@ -60,23 +67,21 @@ async fn serve(
     }
 }
 
-/// 在调用者的异步上下文中运行平台宿主，直到收到 SIGINT / SIGTERM。
-/// 调用者应使用主线程上的 Tokio current_thread 运行时，并提前加载插件。
-/// 本函数负责绑定 IPC、启动插件、驱动调度和退出清理。
-pub async fn run(mut runtime: Runtime) -> Result<(), String> {
+/// 启动 `deskwaifud`，直到平台报告退出请求或运行失败。
+// 不启用工作线程池：平台主循环与所有插件回调始终在进程主线程执行。
+#[tokio::main(flavor = "current_thread")]
+pub async fn run() -> Result<(), String> {
+    if std::env::args_os().nth(1).is_some() {
+        return Err("deskwaifud does not accept arguments; use deskwaifucli for commands".into());
+    }
+    let mut runtime = Runtime::new(1024);
+    if let Some(path) = deskwaifu_os::config_path() {
+        runtime.load_config(path)?;
+    }
+    load_plugins(&mut runtime)?;
     let mut server = Server::bind(SOCKET_PATH)
         .map_err(|error| format!("cannot listen on {SOCKET_PATH}: {error}"))?;
-    // 启动插件前安装信号监听，保留 SIGINT / SIGTERM 的优雅退出行为。
-    let mut interrupt = signal(SignalKind::interrupt())
-        .map_err(|error| format!("cannot register shutdown handler: {error}"))?;
-    let mut terminate = signal(SignalKind::terminate())
-        .map_err(|error| format!("cannot register shutdown handler: {error}"))?;
-    let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {},
-            _ = terminate.recv() => {},
-        }
-    };
+    let shutdown = deskwaifu_os::shutdown_signal()?;
     let services = Rc::new(PlatformServices::default());
     runtime.set_os_services(services.clone())?;
     if let Err(error) = runtime.start() {
@@ -89,3 +94,6 @@ pub async fn run(mut runtime: Runtime) -> Result<(), String> {
     services.shutdown().await;
     result.and(cleanup)
 }
+
+#[cfg(all(test, unix))]
+mod tests;
