@@ -213,7 +213,7 @@ impl<'a> Context<'a> {
 /// 所有回调由宿主在同一线程串行调用；不要在回调中阻塞。
 /// stop 必须清理部分初始化状态，并等待插件拥有的工作线程退出。
 pub trait Plugin {
-    /// 不随运行或版本变化的英文标识，例如 `terminal` 或 `voice_input`。
+    /// 不随运行或版本变化的英文标识，例如 `overlay` 或 `voice_input`。
     fn plugin_id(&self) -> &str;
     fn initialize(&mut self, cx: &mut Context<'_>) -> PluginResult;
     fn start(&mut self, _cx: &mut Context<'_>) -> PluginResult {

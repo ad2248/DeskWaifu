@@ -32,7 +32,7 @@ pub(super) fn models(directory: Option<&str>) -> Result<Vec<String>, String> {
 
 fn serialize(catalog: &Catalog) -> Result<String, String> {
     let output = serde_json::to_string(catalog)
-        .map_err(|error| format!("terminal catalog serialization failed: {error}"))?;
+        .map_err(|error| format!("overlay catalog serialization failed: {error}"))?;
     // The inner JSON has already escaped control characters. Only quotes and backslashes
     // take an extra byte when encoding it as the host's output string.
     let escapes = output
@@ -40,9 +40,7 @@ fn serialize(catalog: &Catalog) -> Result<String, String> {
         .filter(|&byte| matches!(byte, b'"' | b'\\'))
         .count();
     if RESPONSE_OVERHEAD + output.len() + escapes > MAX_FRAME_BYTES {
-        return Err(
-            "terminal catalog: response exceeds 64 KiB; specify a smaller directory".into(),
-        );
+        return Err("overlay catalog: response exceeds 64 KiB; specify a smaller directory".into());
     }
     Ok(output)
 }
@@ -64,7 +62,7 @@ fn catalog_root(
     };
     let data_home = absolute_env_path("XDG_DATA_HOME")
         .or_else(|| absolute_env_path("HOME").map(|home| home.join(".local/share")))
-        .ok_or("terminal catalog: specify a directory or set DESKWAIFU_MODEL_DIR, XDG_DATA_HOME or HOME")?;
+        .ok_or("overlay catalog: specify a directory or set DESKWAIFU_MODEL_DIR, XDG_DATA_HOME or HOME")?;
     Ok((data_home.join("deskwaifu/models"), true))
 }
 
@@ -89,7 +87,7 @@ fn discover(
         for entry in entries {
             if remaining == 0 {
                 return Err(format!(
-                    "terminal catalog: entry limit ({max_entries}) exceeded"
+                    "overlay catalog: entry limit ({max_entries}) exceeded"
                 ));
             }
             remaining -= 1;
@@ -116,5 +114,5 @@ fn discover(
 }
 
 fn scan_error(path: &Path, error: io::Error) -> String {
-    format!("terminal catalog: {}: {error}", path.display())
+    format!("overlay catalog: {}: {error}", path.display())
 }

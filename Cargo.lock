@@ -1491,6 +1491,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskwaifu-overlay"
+version = "0.1.0"
+dependencies = [
+ "deskwaifu-runtime",
+ "deskwaifu-sdk",
+ "layer-shell",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "deskwaifu-overlay-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "deskwaifu-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1508,27 +1529,6 @@ name = "deskwaifu-sdk"
 version = "0.1.0"
 dependencies = [
  "futures-core",
- "serde_json",
-]
-
-[[package]]
-name = "deskwaifu-terminal"
-version = "0.1.0"
-dependencies = [
- "deskwaifu-runtime",
- "deskwaifu-sdk",
- "layer-shell-probe",
- "rustix 1.1.6",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "deskwaifu-terminal-panel"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "serde",
  "serde_json",
 ]
 
@@ -4009,7 +4009,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "layer-shell-probe"
+name = "layer-shell"
 version = "0.1.0"
 dependencies = [
  "live2d-renderer",

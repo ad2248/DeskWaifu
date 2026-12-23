@@ -13,7 +13,7 @@ esac
 
 target_dir=${CARGO_TARGET_DIR:-$root/target}
 output=$target_dir/$profile
-plugins=(libdeskwaifu_test_plugin.so libdeskwaifu_voice_input.so libdeskwaifu_terminal.so)
+plugins=(libdeskwaifu_test_plugin.so libdeskwaifu_voice_input.so libdeskwaifu_overlay.so)
 for artifact in deskwaifu "${plugins[@]}"; do
     if [[ ! -f "$output/$artifact" ]]; then
         printf 'Missing build artifact: %s\nBuild the workspace with Cargo before deploying plugins.\n' "$output/$artifact" >&2

@@ -469,7 +469,7 @@ def run(ctx: Context) -> None:
     panel = None
     try:
         with ctx.step(1, "启动", "没有宿主时，控制面板窗口出现",
-                      {"argv": [str(ctx.bin("deskwaifu-terminal-panel"))],
+                      {"argv": [str(ctx.bin("deskwaifu-overlay-panel"))],
                        "env": {"DESKWAIFU_PANEL_SOCKET": str(socket)}}) as step:
             panel = start_panel(step, socket)          # 原 open_panel 逻辑
         with ctx.step(2, "关闭", "同一个控制面板窗口消失",
@@ -538,7 +538,7 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
             (["pacman", "-Q", "--info", "deskwaifu-bin"], "installed-info.log"),
             (["pacman", "-Ql", "deskwaifu-bin"], "installed-files.log"),
             (["readlink", "-f", "/usr/bin/deskwaifu"], "links.log"),
-            (["sha256sum", "/usr/bin/deskwaifu", "/usr/bin/deskwaifu-terminal-panel",
+            (["sha256sum", "/usr/bin/deskwaifu", "/usr/bin/deskwaifu-overlay-panel",
               *sorted(Path("/usr/lib/deskwaifu/plugins").glob("*.so"))], "installed-sha256.log"),
         ):
             s.log(name, run(command).stdout)
@@ -581,7 +581,7 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
 | 现有检查 | 能否搬到 `test` | 归属 |
 | --- | --- | --- |
 | 插件 `.so` 存在、`deskwaifu` 符号链接指向 | ✅ | 安装阶段断言 |
-| `deskwaifucli help` 命令注册（`start_voice_input`、`terminal`） | ✅ | 未来「CLI 契约」用例 |
+| `deskwaifucli help` 命令注册（`start_voice_input`、`overlay`） | ✅ | 未来「CLI 契约」用例 |
 | 宿主 + socket + 插件加载冒烟 | ✅ | 未来「IPC 冒烟」用例（需要宿主进程） |
 | GUI 面板开关 | ✅ | 本次实现 |
 | 语音输入、剪贴板、ASR | ✅（各自环境） | 未来用例 |

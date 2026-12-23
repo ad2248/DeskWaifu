@@ -2,7 +2,7 @@
 
 `live2d-renderer` 使用 [Ayagami 0.2.0](https://github.com/AyagamiDev/ayagami/tree/0.2.0) 解析和驱动模型，用 wgpu 的 Vulkan 后端离屏渲染。构建需要 Rust 1.97 或更新版本。运行需要 Vulkan loader 和 wgpu 支持的驱动，也可使用 Mesa lavapipe。离屏渲染无需图形会话。
 
-`Runtime::load` 读取可信模型目录中的 `.model3.json`、MOC3 和纹理。模型可声明动作、表情、物理和姿态文件，资源引用必须是模型目录下的相对路径。物理输入支持 Ayagami 的 `X` 和 `Angle` 类型。`Model::render` 输出从上到下紧密排列的预乘 RGBA8 帧。`terminal` 用同一帧生成 `wl_shm` 缓冲和输入区域。
+`Runtime::load` 读取可信模型目录中的 `.model3.json`、MOC3 和纹理。模型可声明动作、表情、物理和姿态文件，资源引用必须是模型目录下的相对路径。物理输入支持 Ayagami 的 `X` 和 `Angle` 类型。`Model::render` 输出从上到下紧密排列的预乘 RGBA8 帧。`overlay` 用同一帧生成 `wl_shm` 缓冲和输入区域。
 
 可通过 PCI 地址（如 `0000:04:00.0`）或 DRM render node（如 `/dev/dri/renderD128`）选择驱动报告了相应信息的适配器。指定适配器不可用时返回错误。自动选择优先使用硬件驱动。软件适配器没有 PCI 或 DRM 标识。
 

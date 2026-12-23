@@ -30,20 +30,20 @@ fn plugins_can_read_and_write_only_their_own_section() {
     let path = temp.path().join("config.jsonc");
     let mut runtime = Runtime::new(8);
     runtime.load_config(path.clone()).unwrap();
-    runtime.add(SettingsPlugin("terminal")).unwrap();
+    runtime.add(SettingsPlugin("overlay")).unwrap();
     runtime.add(SettingsPlugin("voice_input")).unwrap();
     runtime.start().unwrap();
     runtime
-        .dispatch_command(&["terminal".into(), "pet".into()])
+        .dispatch_command(&["overlay".into(), "pet".into()])
         .unwrap();
     runtime
         .dispatch_command(&["voice_input".into(), "audio".into()])
         .unwrap();
     assert_eq!(
-        runtime.dispatch_command(&["terminal".into()]).unwrap(),
+        runtime.dispatch_command(&["overlay".into()]).unwrap(),
         r#"{"value":"pet"}"#
     );
     let stored = ConfigStore::load(path).unwrap();
-    assert_eq!(stored.section("terminal").unwrap()["value"], "pet");
+    assert_eq!(stored.section("overlay").unwrap()["value"], "pet");
     assert_eq!(stored.section("voice_input").unwrap()["value"], "audio");
 }

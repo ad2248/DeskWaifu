@@ -3,8 +3,8 @@
 探针使用 SCTK 在左上角创建 320×240 逻辑像素的 overlay。`wl_shm` 帧以预乘 ARGB8888 绘制两块半透明矩形，输入区域由同一组逻辑矩形生成。`--empty-input` 保留画面并提交显式空输入区域。默认不请求键盘焦点。`--underlay` 启动一个独立的全屏 xdg-shell 下层窗口，绘制棋盘并记录收到的输入。
 
 ```sh
-cargo build --locked -p layer-shell-probe
-target/debug/layer-shell-probe --help
+cargo build --locked -p layer-shell
+target/debug/layer-shell --help
 ```
 
 ## 显示真实 Live2D 模型
@@ -12,7 +12,7 @@ target/debug/layer-shell-probe --help
 在支持 layer-shell 的 Wayland 会话中，将 `MODEL` 设为 `.model3.json` 的路径后运行。运行时需要 [Vulkan 驱动](<../live2d-renderer/README.md>)。
 
 ```sh
-cargo run --locked -p layer-shell-probe --features native -- --model "$MODEL"
+cargo run --locked -p layer-shell --features native -- --model "$MODEL"
 ```
 
 探针使用 Ayagami 以 640×480 离屏渲染，通过 CPU 回读缩放到 `wl_shm` 缓冲，并从同一帧的 alpha 得到逻辑输入区域。可用 `--motion GROUP:INDEX` 播放动作，索引从 0 开始。
@@ -22,8 +22,8 @@ cargo run --locked -p layer-shell-probe --features native -- --model "$MODEL"
 在私有合成器内运行以下命令。将 `OUTPUT` 设为该会话中的输出名，例如 `HEADLESS-1` 或 `Virtual-0`。
 
 ```sh
-target/debug/layer-shell-probe --underlay --output "$OUTPUT" > underlay.log &
-target/debug/layer-shell-probe --output "$OUTPUT" \
+target/debug/layer-shell --underlay --output "$OUTPUT" > underlay.log &
+target/debug/layer-shell --output "$OUTPUT" \
   --hide-after-ms 15000 --exit-after-ms 30000 > overlay.log
 ```
 
@@ -34,7 +34,7 @@ target/debug/layer-shell-probe --output "$OUTPUT" \
 将两个输出设为 1×、1.5×。在 Sway 中可用 headless 后端加 `WLR_HEADLESS_OUTPUTS=2`，再分别设置 `output HEADLESS-1 scale 1` 和 `output HEADLESS-2 scale 1.5`。私有 KWin 可用 `kwin_wayland --virtual --output-count 2`，再从该会话执行 `kscreen-doctor output.Virtual-1.scale.1.5`。
 
 ```sh
-target/debug/layer-shell-probe --output "$OUTPUT" --switch-output "$SECOND_OUTPUT" \
+target/debug/layer-shell --output "$OUTPUT" --switch-output "$SECOND_OUTPUT" \
   --switch-after-ms 2000 --exit-after-ms 4000
 ```
 

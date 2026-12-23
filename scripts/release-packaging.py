@@ -20,7 +20,7 @@ MAIN_OPTDEPENDS = ("pipewire: microphone capture daemon", "wireplumber: default 
 PACKAGE_NAMES = ("deskwaifu-bin",)
 TEST_PLUGINS = ("libdeskwaifu_test_plugin.so",)
 VOICE_PLUGINS = (*TEST_PLUGINS, "libdeskwaifu_voice_input.so")
-TERMINAL_PLUGINS = (*VOICE_PLUGINS, "libdeskwaifu_terminal.so")
+TERMINAL_PLUGINS = (*VOICE_PLUGINS, "libdeskwaifu_overlay.so")
 PLUGINS_BY_PAYLOAD = {
     "rust-v1": TEST_PLUGINS,
     "rust-v2": VOICE_PLUGINS,
@@ -33,7 +33,7 @@ def runtime_dependencies(payload):
 
 
 def bin_artifacts(payload):
-    return ("deskwaifucli", "deskwaifu-terminal-panel") if payload == "rust-v4" else ("deskwaifucli",)
+    return ("deskwaifucli", "deskwaifu-overlay-panel") if payload == "rust-v4" else ("deskwaifucli",)
 
 
 def digest(path):
@@ -46,7 +46,7 @@ def select_payload(manifest, cargo_lock=None):
     members = tomllib.loads(manifest.decode()).get("workspace", {}).get("members", [])
     if "plugins/test-plugin" not in members:
         raise ValueError("Selected source lacks the supported DeskWaifu Rust workspace")
-    if "apps/terminal-panel" in members:
+    if "apps/overlay-panel" in members:
         if "crates/live2d-renderer" not in members:
             raise ValueError("Selected source lacks the supported Ayagami renderer")
         packages = tomllib.loads(cargo_lock.decode()).get("package", []) if cargo_lock else []

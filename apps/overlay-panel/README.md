@@ -8,7 +8,7 @@
 
 ```sh
 cargo build --workspace --locked
-./target/debug/deskwaifu-terminal-panel
+./target/debug/deskwaifu-overlay-panel
 ```
 
 默认连接 `/tmp/deskwaifu.socket`。可以用 `DESKWAIFU_PANEL_SOCKET` 指定测试 socket。目录输入留空采用终端插件的默认目录。编辑目录时保留文本框的输入行为。在模型页且焦点不在目录编辑器时，Tab 和 Shift+Tab 分别切换到下一个和上一个模型。关闭窗口会退出面板进程。
@@ -17,4 +17,4 @@ cargo build --workspace --locked
 
 插件可以声明一组编辑字段和开始、预览、应用、取消命令。应用会先把表单当前值发送给插件，再提交事务。编辑期间面板使用同一条 IPC 连接，并定期查询状态以保活。关闭面板会关闭事务连接，宿主可据此撤销未提交的预览。
 
-面板是根 workspace 的成员，共用根锁文件。仅调试面板时可运行 `cargo run --locked -p deskwaifu-terminal-panel`。
+面板是根 workspace 的成员，共用根锁文件。仅调试面板时可运行 `cargo run --locked -p deskwaifu-overlay-panel`。

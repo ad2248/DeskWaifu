@@ -19,7 +19,7 @@ root workspace declarations and lockfile:
 | --- | --- | --- |
 | `rust-v1` | `plugins/test-plugin` | `libdeskwaifu_test_plugin.so` |
 | `rust-v2` | `plugins/voice-input` | v1 plus `libdeskwaifu_voice_input.so` |
-| `rust-v4` | `apps/terminal-panel` and `crates/live2d-renderer`, with `live2d-renderer` in `Cargo.lock` | v2 plus native `libdeskwaifu_terminal.so` and `deskwaifu-terminal-panel` |
+| `rust-v4` | `apps/overlay-panel` and `crates/live2d-renderer`, with `live2d-renderer` in `Cargo.lock` | v2 plus native `libdeskwaifu_overlay.so` and `deskwaifu-overlay-panel` |
 
 A source archive that declares the panel without `crates/live2d-renderer` is
 rejected before a recipe is written.

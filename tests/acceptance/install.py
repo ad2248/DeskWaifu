@@ -9,7 +9,7 @@ DEFAULT_BIN_DIR = Path("/usr/bin")
 INSTALLED_FILES = (
     "/usr/bin/deskwaifu",
     "/usr/bin/deskwaifucli",
-    "/usr/bin/deskwaifu-terminal-panel",
+    "/usr/bin/deskwaifu-overlay-panel",
     "/usr/lib/deskwaifu/deskwaifu",
 )
 

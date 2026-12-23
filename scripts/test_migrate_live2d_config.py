@@ -19,7 +19,7 @@ class MigrationTest(unittest.TestCase):
             source = directory / "config.json"
             target = directory / "config.jsonc"
             source.write_text(document, encoding="utf-8")
-            existing = b'{ // preserve user settings\n "terminal": {"opacity": 0.75}\n}\n'
+            existing = b'{ // preserve user settings\n "overlay": {"opacity": 0.75}\n}\n'
             target.write_bytes(existing)
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), str(source), *options],
@@ -41,7 +41,7 @@ class MigrationTest(unittest.TestCase):
           "window_width": 1900, "window_height": 1000
         }''')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"terminal": {
+        self.assertEqual(json.loads(result.stdout), {"overlay": {
             "opacity": 0, "hover_opacity": 0.7, "mouse_look_radius": 0.25,
             "output": "DP-2", "gpu": "0000:44:1f.7", "model_directory": '/mnt/模型//quoted"name',
             "transform": {
@@ -55,7 +55,7 @@ class MigrationTest(unittest.TestCase):
     def test_crop_defaults_origins_and_uses_archived_integer_limits(self):
         result = self.invoke('{"model_region":{"width":2147483647,"height":1}}')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["terminal"]["transform"]["crop"], {
+        self.assertEqual(json.loads(result.stdout)["overlay"]["transform"]["crop"], {
             "x": 0, "y": 0, "width": 2147483647, "height": 1,
         })
 
@@ -69,7 +69,7 @@ class MigrationTest(unittest.TestCase):
             with self.subTest(document=document):
                 result = self.invoke(document)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), {"terminal": {"hover_opacity": expected}})
+                self.assertEqual(json.loads(result.stdout), {"overlay": {"hover_opacity": expected}})
 
     def test_ambiguous_models_and_other_unsupported_settings_are_reported(self):
         source = json.dumps({
@@ -80,7 +80,7 @@ class MigrationTest(unittest.TestCase):
         })
         result = self.invoke(source)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"terminal": {"emotion_timeout": 3}})
+        self.assertEqual(json.loads(result.stdout), {"overlay": {"emotion_timeout": 3}})
         for field in ("additional_model_dirs", "default_model", "model_scale",
                       "plugin_dir", "fullscreen_opacity_enabled", "fullscreen_opacity", "unrelated_plugin"):
             self.assertIn(field, result.stderr)
@@ -89,7 +89,7 @@ class MigrationTest(unittest.TestCase):
         result = self.invoke(source, "--model-directory", "/new/catalog",
                              "--startup-model", "/new/catalog/Haru/Haru.model3.json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"terminal": {
+        self.assertEqual(json.loads(result.stdout), {"overlay": {
             "model_directory": "/new/catalog", "startup_model": "/new/catalog/Haru/Haru.model3.json",
             "emotion_timeout": 3,
         }})
@@ -98,12 +98,12 @@ class MigrationTest(unittest.TestCase):
         # 负数输入统一输出终端配置的禁用值 -1。
         result = self.invoke('{"emotion_timeout":-3}')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"terminal": {"emotion_timeout": -1}})
+        self.assertEqual(json.loads(result.stdout), {"overlay": {"emotion_timeout": -1}})
 
     def test_reports_effective_radius_limit(self):
         result = self.invoke('{"mouse_look_radius":1.5}')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"terminal": {"mouse_look_radius": 1.5}})
+        self.assertEqual(json.loads(result.stdout), {"overlay": {"mouse_look_radius": 1.5}})
         self.assertIn("caps", result.stderr)
 
     def test_rejects_malformed_input_without_partial_proposal(self):
@@ -133,7 +133,7 @@ class MigrationTest(unittest.TestCase):
             (r'{"default_model":"\ud800"}', "surrogates"),
             ('{"additional_model_dirs":[5]}', "additional_model_dirs"),
             ('{"window_width":10.5}', "window_width"),
-            ('{"terminal":{}}', "already contains a terminal section"),
+            ('{"overlay":{}}', "already contains a overlay section"),
         ]
         for document, expected in cases:
             with self.subTest(document=document):

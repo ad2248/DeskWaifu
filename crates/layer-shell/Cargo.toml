@@ -1,5 +1,5 @@
 [package]
-name = "layer-shell-probe"
+name = "layer-shell"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

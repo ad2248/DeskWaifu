@@ -48,9 +48,9 @@ def rust_fixture(*, voice=True, panel=False):
     if voice:
         packages["plugins/voice-input"] = "deskwaifu-voice-input"
     if panel:
-        packages["plugins/terminal"] = "deskwaifu-terminal"
-        packages["apps/terminal-panel"] = "deskwaifu-terminal-panel"
-        files["deskwaifu/apps/terminal-panel/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
+        packages["plugins/overlay"] = "deskwaifu-overlay"
+        packages["apps/overlay-panel"] = "deskwaifu-overlay-panel"
+        files["deskwaifu/apps/overlay-panel/src/main.rs"] = 'fn main() { println!("panel fixture"); }\n'
         packages["crates/live2d-renderer"] = "live2d-renderer"
         files["deskwaifu/crates/live2d-renderer/src/lib.rs"] = ""
     for directory, name in packages.items():
@@ -59,10 +59,10 @@ def rust_fixture(*, voice=True, panel=False):
         if directory.startswith("plugins/"):
             manifest += '[lib]\ncrate-type = ["cdylib"]\n'
             files[f"{path}/src/lib.rs"] = '#[no_mangle]\npub extern "C" fn fixture() {}\n'
-        if directory == "plugins/terminal":
+        if directory == "plugins/overlay":
             manifest += '[features]\ndefault = ["kwin-cursor"]\nkwin-cursor = ["native"]\nnative = []\n'
             files[f"{path}/src/lib.rs"] += ('#[cfg(not(all(feature = "native", feature = "kwin-cursor")))]\n'
-                                            'compile_error!("native terminal features required");\n')
+                                            'compile_error!("native overlay features required");\n')
         files[f"{path}/Cargo.toml"] = manifest
     files["deskwaifu/Cargo.toml"] = (f'[workspace]\nmembers = {json.dumps(list(packages))}\nresolver = "2"\n'
                                      + files["deskwaifu/Cargo.toml"])
@@ -111,7 +111,7 @@ class PackagingTest(unittest.TestCase):
         if voice:
             expected.add("libdeskwaifu_voice_input.so")
         if panel:
-            expected.add("libdeskwaifu_terminal.so")
+            expected.add("libdeskwaifu_overlay.so")
         self.assertEqual({plugin.name for plugin in plugins}, expected)
         for plugin in plugins:
             self.assertTrue(plugin.read_bytes().startswith(b"\x7fELF"))
@@ -120,7 +120,7 @@ class PackagingTest(unittest.TestCase):
         self.assertFalse(cli.is_symlink())
         self.assertTrue(cli.read_bytes().startswith(b"\x7fELF"))
         self.assertEqual(subprocess.check_output([str(cli), "--help"], text=True), "cli fixture\n")
-        panel_path = installed / "usr/bin/deskwaifu-terminal-panel"
+        panel_path = installed / "usr/bin/deskwaifu-overlay-panel"
         self.assertEqual(panel_path.exists(), panel)
         if panel:
             self.assertTrue(panel_path.read_bytes().startswith(b"\x7fELF"))
@@ -164,7 +164,7 @@ class PackagingTest(unittest.TestCase):
                                          "vulkan-icd-loader", "vulkan-driver"}
                 self.assertEqual(set(depends), expected_depends)
                 recipe_text = (work / "PKGBUILD").read_text()
-                self.assertNotIn("vulkan-driver: Vulkan rendering for the terminal panel", recipe_text)
+                self.assertNotIn("vulkan-driver: Vulkan rendering for the overlay panel", recipe_text)
                 lock_flag = "--frozen" if panel else "--locked"
                 self.assertIn(f"CARGO_NET_OFFLINE=true cargo build --workspace {lock_flag} --release", recipe_text)
                 info = {"pkgname": ["deskwaifu-bin"], "pkgver": [TAG + "-1"], "arch": ["x86_64"],
@@ -182,7 +182,7 @@ class PackagingTest(unittest.TestCase):
                         packaging.verify_content("deskwaifu-bin", old_dependencies, files, TAG, payload)
 
                 if panel:
-                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_terminal.so", "usr/bin/deskwaifu-terminal-panel"]
+                    missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_overlay.so", "usr/bin/deskwaifu-overlay-panel"]
                 elif voice:
                     missing = ["usr/lib/deskwaifu/plugins/libdeskwaifu_voice_input.so"]
                 else:
@@ -211,7 +211,7 @@ class PackagingTest(unittest.TestCase):
             fixture["deskwaifu/Cargo.lock"] = "version = 4\n" + "".join(
                 f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\n'
                 for name in ("deskwaifu", "deskwaifucli", "deskwaifu-test-plugin",
-                             "deskwaifu-voice-input", "deskwaifu-terminal", "deskwaifu-terminal-panel"))
+                             "deskwaifu-voice-input", "deskwaifu-overlay", "deskwaifu-overlay-panel"))
             archive(work / "deskwaifu.tar.gz", fixture)
             with self.assertRaisesRegex(ValueError, "lacks its locked renderer"):
                 packaging.prepare(work, TAG, COMMIT)
@@ -362,7 +362,7 @@ with open({str(log)!r}, "a") as stream:
             recipe = (acquired / "PKGBUILD").read_text()
             self.assertIn("pkgver=0.1.0\n", recipe)
             self.assertNotIn("libdeskwaifu_voice_input.so", recipe)
-            self.assertNotIn("deskwaifu-terminal-panel", recipe)
+            self.assertNotIn("deskwaifu-overlay-panel", recipe)
             self.assertNotIn("libglvnd", recipe)
             self.assertEqual(git("rev-parse", "HEAD"), commit)
 

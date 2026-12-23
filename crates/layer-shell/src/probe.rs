@@ -46,7 +46,7 @@ use wayland_protocols::{
 
 const OVERLAY_SIZE: Size = Size(320, 240);
 const UNDERLAY_SIZE: Size = Size(800, 600);
-const HELP: &str = "Usage: layer-shell-probe [--output NAME] [--underlay | --empty-input] [--integer-scale]\n\
+const HELP: &str = "Usage: layer-shell [--output NAME] [--underlay | --empty-input] [--integer-scale]\n\
     \x20       [--switch-output NAME --switch-after-ms N] [--hide-after-ms N] [--exit-after-ms N]\n\
     --underlay: run a separate fullscreen xdg-shell input witness instead of the overlay\n\
     --empty-input: keep drawing the overlay with an empty input region\n\
@@ -735,7 +735,7 @@ fn run_session(
             .outputs()
             .find_map(|output| probe.outputs.info(&output)?.name);
         eprintln!(
-            "terminal startup output {:?} is unavailable; using {:?}",
+            "overlay startup output {:?} is unavailable; using {:?}",
             probe.options.output, fallback
         );
         probe.options.output.clone_from(&fallback);
@@ -821,7 +821,7 @@ fn run_session(
                 let scene = frame.as_mut().expect("managed scene");
                 if let Some((x, y)) = tap {
                     if let Err(error) = (scene.render)(SceneAction::Tap(x, y), &mut scene.pixels) {
-                        eprintln!("terminal model tap: {error}");
+                        eprintln!("overlay model tap: {error}");
                     } else {
                         probe.animated = true;
                         scene.last_frame = None;
@@ -832,7 +832,7 @@ fn run_session(
                 }
                 if skin && let Err(error) = probe.apply_command(&qh, scene, control, Command::Skin)
                 {
-                    eprintln!("terminal model skin: {error}");
+                    eprintln!("overlay model skin: {error}");
                 }
             }
             if std::mem::take(&mut probe.cycle_model) && probe.edit.is_none() {
@@ -856,7 +856,7 @@ fn run_session(
                     Ok(())
                 })();
                 if let Err(error) = result {
-                    eprintln!("terminal cycle model: {error}");
+                    eprintln!("overlay cycle model: {error}");
                 }
             }
             let scene = frame.as_mut().expect("managed scene");
@@ -1350,7 +1350,7 @@ impl Probe {
                 qh,
                 raw,
                 Layer::Overlay,
-                Some("deskwaifu-layer-shell-probe"),
+                Some("deskwaifu-layer-shell"),
                 output.as_ref(),
             );
             if self.interactive {
@@ -1453,7 +1453,7 @@ impl Probe {
             && self.startup_output_save.take().is_some()
             && let Some(error) = error
         {
-            eprintln!("terminal startup output fallback save: {error}");
+            eprintln!("overlay startup output fallback save: {error}");
         }
         let selection = self.output_selection.as_mut()?;
         if let Some(save) = &selection.save {
@@ -1535,7 +1535,7 @@ impl Probe {
             Ok(Some(sample)) => sample,
             Ok(None) => return,
             Err(error) => {
-                eprintln!("terminal screen drag output: {error}");
+                eprintln!("overlay screen drag output: {error}");
                 return;
             }
         };
@@ -2421,7 +2421,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Probe {
                     && matches!(&state.edit, Some(Edit::Screen(edit)) if edit.pending.is_none())
                     && let Err(error) = state.finish_screen_edit(false)
                 {
-                    eprintln!("terminal screen edit cancel: {error}");
+                    eprintln!("overlay screen edit cancel: {error}");
                 }
                 println!("keyboard-key code={key} state={key_state:?}")
             }
