@@ -1,5 +1,5 @@
 [package]
-name = "deskwaifu-terminal"
+name = "deskwaifu-overlay"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

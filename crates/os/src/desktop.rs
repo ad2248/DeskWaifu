@@ -4,13 +4,13 @@ use deskwaifu_sdk::desktop::{
     Crop, DesktopOverlay, GpuDevice, MotionGroup, Operation, OutputSave, OverlayCatalog,
     OverlayCommand, OverlaySettings, OverlayStatus, ScreenSave, Transform,
 };
-use layer_shell_probe::{
+use layer_shell::{
     Command, Crop as WaylandCrop, DragOutput, GlobalGaze, Status, Transform as WaylandTransform,
     Worker, WorkerSettings,
 };
 
 mod compositor;
-#[cfg(feature = "terminal-kwin-cursor")]
+#[cfg(feature = "overlay-kwin-cursor")]
 mod kwin_cursor;
 
 pub(crate) fn open_overlay(
@@ -54,7 +54,7 @@ fn drag_output() -> Result<Option<DragOutput>, String> {
 }
 
 fn global_gaze(_enabled: bool) -> Option<GlobalGaze> {
-    #[cfg(feature = "terminal-kwin-cursor")]
+    #[cfg(feature = "overlay-kwin-cursor")]
     if _enabled
         && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
             desktop

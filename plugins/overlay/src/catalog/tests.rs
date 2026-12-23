@@ -34,7 +34,7 @@ fn bounds_depth_and_counts_all_directory_entries() {
     );
     assert_eq!(
         discover(&temp.0, false, 1, 3),
-        Err("terminal catalog: entry limit (3) exceeded".into())
+        Err("overlay catalog: entry limit (3) exceeded".into())
     );
 }
 

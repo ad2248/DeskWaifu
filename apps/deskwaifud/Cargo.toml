@@ -5,9 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-default = ["terminal-kwin-cursor"]
-terminal-native = ["deskwaifu-runtime/terminal-native"]
-terminal-kwin-cursor = ["terminal-native", "deskwaifu-runtime/terminal-kwin-cursor"]
+default = ["overlay-kwin-cursor"]
+overlay-native = ["deskwaifu-runtime/overlay-native"]
+overlay-kwin-cursor = ["overlay-native", "deskwaifu-runtime/overlay-kwin-cursor"]
 
 [dependencies]
 deskwaifu-runtime.workspace = true

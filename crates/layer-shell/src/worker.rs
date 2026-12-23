@@ -293,7 +293,7 @@ impl Worker {
         };
         let worker_status = Arc::clone(&status);
         let thread = thread::Builder::new()
-            .name("deskwaifu-terminal".into())
+            .name("deskwaifu-overlay".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     crate::probe::run_managed(&mut control).map_err(|error| error.to_string())
@@ -310,7 +310,7 @@ impl Worker {
                 snapshot.outputs.clear();
                 snapshot.error = match result {
                     Ok(result) => result.err(),
-                    Err(_) => Some("terminal worker panicked".into()),
+                    Err(_) => Some("overlay worker panicked".into()),
                 };
                 snapshot.state = if snapshot.error.is_some() {
                     "failed"
@@ -321,7 +321,7 @@ impl Worker {
                     let error = snapshot
                         .error
                         .clone()
-                        .unwrap_or_else(|| "terminal worker stopped".into());
+                        .unwrap_or_else(|| "overlay worker stopped".into());
                     snapshot.complete(id, Some(error));
                 }
             })
@@ -351,14 +351,12 @@ impl Worker {
             return Err(error.clone());
         }
         let id = self.next;
-        let next = id
-            .checked_add(1)
-            .ok_or("terminal operation IDs exhausted")?;
+        let next = id.checked_add(1).ok_or("overlay operation IDs exhausted")?;
         self.tx
             .try_send(PendingCommand::new(id, command, status.session))
             .map_err(|error| match error {
-                TrySendError::Full(_) => "terminal queue is full".to_owned(),
-                TrySendError::Disconnected(_) => "terminal worker has stopped".to_owned(),
+                TrySendError::Full(_) => "overlay queue is full".to_owned(),
+                TrySendError::Disconnected(_) => "overlay worker has stopped".to_owned(),
             })?;
         status.pending.push(id);
         self.next = next;

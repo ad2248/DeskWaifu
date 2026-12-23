@@ -5,7 +5,7 @@ mod async_server;
 mod audio_input;
 mod clipboard;
 mod config_file;
-#[cfg(all(target_os = "linux", feature = "terminal-native"))]
+#[cfg(all(target_os = "linux", feature = "overlay-native"))]
 mod desktop;
 pub mod ipc_client;
 #[allow(unsafe_code)]

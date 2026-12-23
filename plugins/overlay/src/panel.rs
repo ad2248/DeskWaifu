@@ -30,7 +30,7 @@ impl Section {
     fn action(&mut self, label: impl Into<String>, args: &[&str], selected: bool) {
         self.actions.push(Action {
             label: label.into(),
-            args: std::iter::once("terminal")
+            args: std::iter::once("overlay")
                 .chain(args.iter().copied())
                 .map(str::to_owned)
                 .collect(),
@@ -158,7 +158,7 @@ fn shortcut_section(snapshot: &Value) -> (Section, Vec<Value>) {
                 active,
             );
             if let Some(key) = chord.filter(|key| chords.get(key) == Some(&1)) {
-                bindings.push(json!({"key": key, "args": ["terminal", "toggle-expression", session.to_string(), shortcut.id]}));
+                bindings.push(json!({"key": key, "args": ["overlay", "toggle-expression", session.to_string(), shortcut.id]}));
             }
         }
     }
@@ -263,10 +263,10 @@ pub(super) fn describe(catalog: Result<String, String>, status: &str) -> Result<
         let crop = &transform["crop"];
         let field = |id: &str, label: &str, value: &Value| json!({"id": id, "label": label, "value": if value.is_number() { value.to_string() } else { String::new() }});
         Some(json!({
-            "begin": ["terminal", "edit", "begin"],
-            "update": ["terminal", "edit", "update"],
-            "apply": ["terminal", "edit", "apply"],
-            "cancel": ["terminal", "edit", "cancel"],
+            "begin": ["overlay", "edit", "begin"],
+            "update": ["overlay", "edit", "update"],
+            "apply": ["overlay", "edit", "apply"],
+            "cancel": ["overlay", "edit", "cancel"],
             "fields": [
                 field("x", "位置 X", &transform["x"]),
                 field("y", "位置 Y", &transform["y"]),
@@ -310,7 +310,7 @@ pub(super) fn describe(catalog: Result<String, String>, status: &str) -> Result<
         }
     }
     let (shortcuts, bindings) = shortcut_section(snapshot);
-    let result = json!({"sections": [summary, models, motions, expressions, outputs, gpu, shortcuts], "bindings": bindings, "completion_query": ["terminal", "status"], "edit": edit}).to_string();
+    let result = json!({"sections": [summary, models, motions, expressions, outputs, gpu, shortcuts], "bindings": bindings, "completion_query": ["overlay", "status"], "edit": edit}).to_string();
     let escapes = result
         .bytes()
         .filter(|byte| matches!(byte, b'"' | b'\\'))

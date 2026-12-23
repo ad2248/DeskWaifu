@@ -3,7 +3,7 @@
 use serde::Serialize;
 use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
-pub const OVERLAY_UNAVAILABLE: &str = "terminal native support is unavailable";
+pub const OVERLAY_UNAVAILABLE: &str = "overlay native support is unavailable";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Crop {

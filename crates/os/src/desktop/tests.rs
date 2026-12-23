@@ -22,9 +22,9 @@ fn adapter_preserves_snapshot_json_and_wheel_save() {
         wheel_change: Some((changed, transform)),
         edit_owner: None,
         screen_editing: false,
-        screen_save: Some(layer_shell_probe::ScreenSave { id: 7, transform }),
+        screen_save: Some(layer_shell::ScreenSave { id: 7, transform }),
         screen_save_error: None,
-        output_save: Some(layer_shell_probe::OutputSave {
+        output_save: Some(layer_shell::OutputSave {
             id: 10,
             output: Some("HDMI-A-1".into()),
             transform,
@@ -34,7 +34,7 @@ fn adapter_preserves_snapshot_json_and_wheel_save() {
         outputs: vec!["DP-1".into(), "HDMI-A-1".into()],
         error: None,
         pending: vec![1],
-        motions: vec![layer_shell_probe::MotionGroup {
+        motions: vec![layer_shell::MotionGroup {
             name: "Idle".into(),
             count: 1,
         }],

@@ -14,18 +14,18 @@ fn missing_config_creates_private_file_on_first_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("new").join("config.jsonc");
     let mut store = ConfigStore::load(path.clone()).unwrap();
-    assert_eq!(store.section("terminal"), None);
+    assert_eq!(store.section("overlay"), None);
     assert!(!path.parent().unwrap().exists());
 
     let value = json!({ "enabled": true });
-    store.replace("terminal", value.clone()).unwrap();
-    assert_eq!(store.section("terminal"), Some(&value));
+    store.replace("overlay", value.clone()).unwrap();
+    assert_eq!(store.section("overlay"), Some(&value));
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
     assert_eq!(
-        ConfigStore::load(path).unwrap().section("terminal"),
+        ConfigStore::load(path).unwrap().section("overlay"),
         Some(&value)
     );
 }
@@ -35,19 +35,16 @@ fn replacement_preserves_every_byte_outside_the_old_value() {
     // 带转义的键也命中同一个 ID，区段外围和其它插件的文本逐字节保留。
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.jsonc");
-    let prefix = "// 共享配置\r\n{\r\n  // 终端设置\r\n  \"termi\\u006eal\": /* 值之前 */ ";
+    let prefix = "// 共享配置\r\n{\r\n  // overlay 设置\r\n  \"overl\\u0061y\": /* 值之前 */ ";
     let old_value = "{\r\n    // 旧值内部\r\n    \"enabled\": false,\r\n  }";
     let suffix =
         ", // 值之后\r\n  \"desktop\": { /* 桌面设置 */ \"scale\": 2, },\r\n}\r\n// 文件尾\r\n";
     write_private(&path, format!("{prefix}{old_value}{suffix}"));
 
     let mut store = ConfigStore::load(path.clone()).unwrap();
-    assert_eq!(
-        store.section("terminal"),
-        Some(&json!({ "enabled": false }))
-    );
+    assert_eq!(store.section("overlay"), Some(&json!({ "enabled": false })));
     store
-        .replace("terminal", json!({ "enabled": true }))
+        .replace("overlay", json!({ "enabled": true }))
         .unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
@@ -130,9 +127,9 @@ fn rejects_malformed_or_ambiguous_documents() {
         b"\xff".as_slice(),
         b"// only a comment",
         b"[]",
-        b"{terminal: true}",
-        b"{\"terminal\": true \"desktop\": false}",
-        br#"{"terminal": true, "termi\u006eal": false}"#,
+        b"{overlay: true}",
+        b"{\"overlay\": true \"desktop\": false}",
+        br#"{"overlay": true, "overl\u0061y": false}"#,
         b"{} {}",
     ] {
         write_private(&path, bytes);
@@ -191,16 +188,16 @@ fn refreshes_other_sections_and_rejects_permission_changes() {
     // 写入前重读磁盘保留已完成的手动编辑，权限后来变更时写入失败且保留快照。
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.jsonc");
-    write_private(&path, r#"{"terminal": 1, "desktop": 2}"#);
+    write_private(&path, r#"{"overlay": 1, "desktop": 2}"#);
     let mut store = ConfigStore::load(path.clone()).unwrap();
-    write_private(&path, r#"{"terminal": 1, "desktop": 3 /* 手动编辑 */}"#);
-    store.replace("terminal", json!(4)).unwrap();
+    write_private(&path, r#"{"overlay": 1, "desktop": 3 /* 手动编辑 */}"#);
+    store.replace("overlay", json!(4)).unwrap();
     assert_eq!(store.section("desktop"), Some(&json!(3)));
-    let updated = r#"{"terminal": 4, "desktop": 3 /* 手动编辑 */}"#;
+    let updated = r#"{"overlay": 4, "desktop": 3 /* 手动编辑 */}"#;
     assert_eq!(fs::read_to_string(&path).unwrap(), updated);
 
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(store.replace("terminal", json!(5)).is_err());
-    assert_eq!(store.section("terminal"), Some(&json!(4)));
+    assert!(store.replace("overlay", json!(5)).is_err());
+    assert_eq!(store.section("overlay"), Some(&json!(4)));
     assert_eq!(fs::read_to_string(path).unwrap(), updated);
 }

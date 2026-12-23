@@ -581,7 +581,7 @@ def install_package(directory: Path, package_dir: Path) -> Installed | None:
 | 现有检查 | 能否搬到 `test` | 归属 |
 | --- | --- | --- |
 | 插件 `.so` 存在、`deskwaifud` 符号链接指向 | ✅ | 安装阶段断言 |
-| `deskwaifucli help` 命令注册（`start_voice_input`、`terminal`） | ✅ | 未来「CLI 契约」用例 |
+| `deskwaifucli help` 命令注册（`start_voice_input`、`overlay`） | ✅ | 未来「CLI 契约」用例 |
 | 宿主 + socket + 插件加载冒烟 | ✅ | 未来「IPC 冒烟」用例（需要宿主进程） |
 | GUI 面板开关 | ✅ | 本次实现 |
 | 语音输入、剪贴板、ASR | ✅（各自环境） | 未来用例 |

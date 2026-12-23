@@ -1,4 +1,4 @@
-//! CLI control for the P1 terminal overlay.
+//! CLI control for the P1 overlay overlay.
 
 use deskwaifu_sdk::{
     Context, Message, PanelAction, PanelQuery, PanelSection, PanelTab, Plugin, PluginResult,
@@ -192,7 +192,7 @@ fn response(
         accepted_operation_id,
         snapshot,
     })
-    .map_err(|error| format!("terminal status serialization failed: {error}"))
+    .map_err(|error| format!("overlay status serialization failed: {error}"))
 }
 
 // Keep the snapshot shape consistent with the native backend when there is no overlay.
@@ -438,7 +438,7 @@ impl TerminalPlugin {
             .ok_or("no model is loaded")?;
         let status = overlay.status();
         if status.state != "ready" {
-            return Err("terminal worker is not ready".into());
+            return Err("overlay worker is not ready".into());
         }
         let command = match edit {
             Edit::Begin if !status.screen_editing && status.edit_owner.is_none() && status.pending.is_empty() && status.model.is_some() => {
@@ -485,7 +485,7 @@ impl TerminalPlugin {
             self.transform = save.transform;
         }
         if let Err(error) = &result {
-            eprintln!("terminal screen edit save: {error}");
+            eprintln!("overlay screen edit save: {error}");
         }
         overlay.finish_screen_save(save.id, result.err());
     }
@@ -626,14 +626,14 @@ deskwaifu_sdk::export_plugin!(TerminalPlugin::default());
 
 impl Plugin for TerminalPlugin {
     fn plugin_id(&self) -> &str {
-        "terminal"
+        "overlay"
     }
 
     fn initialize(&mut self, cx: &mut Context<'_>) -> PluginResult {
         if let Some(config) = cx.config() {
             let config = config
                 .as_object()
-                .ok_or("terminal configuration must be an object")?;
+                .ok_or("overlay configuration must be an object")?;
             #[cfg(feature = "native")]
             if let Some(transform) = config.get("transform") {
                 self.transform = config_transform(transform).ok_or("invalid transform")?;
@@ -680,14 +680,14 @@ impl Plugin for TerminalPlugin {
                 self.gpu = gpu
                     .as_str()
                     .filter(|value| valid_gpu_selector(value))
-                    .ok_or("invalid terminal GPU selector")?
+                    .ok_or("invalid overlay GPU selector")?
                     .to_owned();
             }
             #[cfg(feature = "native")]
             if let Some(animate) = config.get("animate") {
                 self.animate = animate
                     .as_bool()
-                    .ok_or("terminal animate must be a boolean")?;
+                    .ok_or("overlay animate must be a boolean")?;
             }
             #[cfg(feature = "native")]
             if let Some(output) = config.get("output").filter(|value| !value.is_null()) {
@@ -699,7 +699,7 @@ impl Plugin for TerminalPlugin {
                                 && name.len() <= 256
                                 && !name.chars().any(char::is_control)
                         })
-                        .ok_or("invalid terminal output name")?
+                        .ok_or("invalid overlay output name")?
                         .to_owned(),
                 );
             }
@@ -724,33 +724,33 @@ impl Plugin for TerminalPlugin {
         #[cfg(feature = "native")]
         self.startup_gpu.clone_from(&self.gpu);
         cx.register_command(
-            "terminal",
+            "overlay",
             vec![
-                "Control the terminal overlay.".into(),
-                "terminal status              Read the latest status snapshot.".into(),
-                "terminal catalog [DIRECTORY] Discover model files without loading them.".into(),
-                "terminal load PATH           Queue a model load.".into(),
-                "terminal show                Queue showing the overlay.".into(),
-                "terminal hide                Queue hiding the overlay.".into(),
-                "terminal motion GROUP INDEX  Queue a motion by group and zero-based index.".into(),
-                "terminal motions             Read motion groups from the status snapshot.".into(),
-                "terminal expressions         Read expression names from the status snapshot."
+                "Control the overlay overlay.".into(),
+                "overlay status              Read the latest status snapshot.".into(),
+                "overlay catalog [DIRECTORY] Discover model files without loading them.".into(),
+                "overlay load PATH           Queue a model load.".into(),
+                "overlay show                Queue showing the overlay.".into(),
+                "overlay hide                Queue hiding the overlay.".into(),
+                "overlay motion GROUP INDEX  Queue a motion by group and zero-based index.".into(),
+                "overlay motions             Read motion groups from the status snapshot.".into(),
+                "overlay expressions         Read expression names from the status snapshot."
                     .into(),
-                "terminal expression NAME     Queue an expression by name.".into(),
-                "terminal hover-opacity [VALUE] Preview hover opacity or clear it.".into(),
-                "terminal opacity VALUE       Preview opacity between 0 and 1.".into(),
-                "terminal transform X Y Z [CX CY CW CH] Preview an atomic transform.".into(),
-                "terminal crop [X Y W H]     Preview a clip or reset it.".into(),
-                "terminal lip-sync [VALUE]    Override mouth opening or restore animation.".into(),
-                "terminal look [X Y]          Override normalized gaze or restore animation."
+                "overlay expression NAME     Queue an expression by name.".into(),
+                "overlay hover-opacity [VALUE] Preview hover opacity or clear it.".into(),
+                "overlay opacity VALUE       Preview opacity between 0 and 1.".into(),
+                "overlay transform X Y Z [CX CY CW CH] Preview an atomic transform.".into(),
+                "overlay crop [X Y W H]     Preview a clip or reset it.".into(),
+                "overlay lip-sync [VALUE]    Override mouth opening or restore animation.".into(),
+                "overlay look [X Y]          Override normalized gaze or restore animation."
                     .into(),
-                "terminal skin                Cycle to the next model skin.".into(),
-                "terminal save-transform      Retry saving a wheel transform.".into(),
-                "terminal gpu [auto|RENDER_NODE|PCI] Set the Vulkan adapter for the next host start."
+                "overlay skin                Cycle to the next model skin.".into(),
+                "overlay save-transform      Retry saving a wheel transform.".into(),
+                "overlay gpu [auto|RENDER_NODE|PCI] Set the Vulkan adapter for the next host start."
                     .into(),
-                "terminal focused-output      Move to the currently focused output.".into(),
-                "terminal outputs             List outputs in the status snapshot.".into(),
-                "terminal output [NAME]       Select an output, or allow compositor selection."
+                "overlay focused-output      Move to the currently focused output.".into(),
+                "overlay outputs             List outputs in the status snapshot.".into(),
+                "overlay output [NAME]       Select an output, or allow compositor selection."
                     .into(),
             ],
         )?;
@@ -759,7 +759,7 @@ impl Plugin for TerminalPlugin {
             title: "模型".into(),
             order: 10,
             query: Some(PanelQuery {
-                args: vec!["terminal".into(), "panel".into()],
+                args: vec!["overlay".into(), "panel".into()],
                 input_placeholder: Some("后端默认模型目录".into()),
             }),
             sections: vec![PanelSection {
@@ -768,7 +768,7 @@ impl Plugin for TerminalPlugin {
                     .into_iter()
                     .map(|(label, command)| PanelAction {
                         label: label.into(),
-                        args: vec!["terminal".into(), command.into()],
+                        args: vec!["overlay".into(), command.into()],
                     })
                     .collect(),
             }],
@@ -780,7 +780,7 @@ impl Plugin for TerminalPlugin {
         if let Some(path) = self.startup_model.take()
             && let Err(error) = self.dispatch_overlay(Request::Load(&path), cx)
         {
-            eprintln!("terminal startup model: {error}");
+            eprintln!("overlay startup model: {error}");
         }
         Ok(())
     }
@@ -795,7 +795,7 @@ impl Plugin for TerminalPlugin {
         self.save_output(cx);
         self.save_screen_transform(cx);
         if let Err(error) = self.save_wheel_transform(cx, false) {
-            eprintln!("terminal transform autosave: {error}");
+            eprintln!("overlay transform autosave: {error}");
         }
         Ok(())
     }
@@ -806,7 +806,7 @@ impl Plugin for TerminalPlugin {
         args: &[String],
         cx: &mut Context<'_>,
     ) -> Result<String, String> {
-        if name != "terminal" {
+        if name != "overlay" {
             return Err(format!("unhandled command: {name}"));
         }
         let request = Request::parse(args)?;

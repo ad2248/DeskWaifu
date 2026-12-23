@@ -1483,7 +1483,7 @@ dependencies = [
  "deskwaifu-sdk",
  "deskwaifu-test-plugin",
  "futures-core",
- "layer-shell-probe",
+ "layer-shell",
  "libc",
  "libloading",
  "pipewire",
@@ -1492,6 +1492,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "deskwaifu-overlay"
+version = "0.1.0"
+dependencies = [
+ "deskwaifu-runtime",
+ "deskwaifu-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1512,16 +1522,6 @@ name = "deskwaifu-sdk"
 version = "0.1.0"
 dependencies = [
  "futures-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "deskwaifu-terminal"
-version = "0.1.0"
-dependencies = [
- "deskwaifu-runtime",
- "deskwaifu-sdk",
  "serde",
  "serde_json",
 ]
@@ -4011,7 +4011,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "layer-shell-probe"
+name = "layer-shell"
 version = "0.1.0"
 dependencies = [
  "live2d-renderer",

@@ -19,8 +19,8 @@ root workspace declarations and lockfile:
 | --- | --- | --- |
 | `rust-v1` | `plugins/test-plugin` | `libdeskwaifu_test_plugin.so` |
 | `rust-v2` | `plugins/voice-input` | v1 plus `libdeskwaifu_voice_input.so` |
-| `rust-v4` | `apps/terminal-panel` and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_terminal.so` and `deskwaifu-terminal-panel` |
-| `rust-v5` | `apps/deskwaifud`, `apps/deskwaifu`, and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_terminal.so` and the `deskwaifu` panel |
+| `rust-v4` | `apps/overlay-panel` and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_overlay.so` and `deskwaifu-overlay-panel` |
+| `rust-v5` | `apps/deskwaifud`, `apps/deskwaifu`, and the locked `live2d-renderer` workspace crate | v2 plus native `libdeskwaifu_overlay.so` and the `deskwaifu` panel |
 
 A source archive that declares the panel without `crates/live2d-renderer` is
 rejected before a recipe is written.
@@ -42,7 +42,7 @@ at startup and unload on shutdown; hot reload is not supported.
 Use `/usr/bin/deskwaifucli --help` for a service-independent installation check.
 The host `deskwaifud` accepts no arguments (not even `--help`); invocation without
 arguments starts the persistent host and will not exit. To exercise a plugin,
-start that host and use `deskwaifucli test` in another terminal (the IPC socket is
+start that host and use `deskwaifucli test` in another overlay (the IPC socket is
 fixed at `/tmp/deskwaifu.socket`).
 
 The fixed `deskwaifu-rust` runner provides Cargo, the system toolchain and

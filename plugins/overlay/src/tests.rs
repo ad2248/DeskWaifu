@@ -13,7 +13,7 @@ impl TempDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let path = std::env::temp_dir().join(format!(
-                "deskwaifu-terminal-{}-{}",
+                "deskwaifu-overlay-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
             ));
@@ -80,7 +80,7 @@ fn validates_arguments_before_backend_dispatch() {
         &["motion", "Idle", "bad"],
         &["motion", "Idle", "4294967296"],
     ] {
-        let command = [&["terminal"], args].concat();
+        let command = [&["overlay"], args].concat();
         assert_eq!(
             runtime.dispatch_command(&argv(&command)),
             Err(INVALID_ARGUMENTS.into()),
@@ -91,18 +91,18 @@ fn validates_arguments_before_backend_dispatch() {
 }
 
 #[test]
-fn runtime_exposes_terminal_owned_model_tab() {
+fn runtime_exposes_overlay_owned_model_tab() {
     // 通过宿主查询已注册标签页，核对稳定 ID 和按钮, 再通过路由调用只读操作。
     let mut runtime = runtime();
     let text = runtime.dispatch_command(&argv(&["panel-tabs"])).unwrap();
     let panel: serde_json::Value = serde_json::from_str(&text).unwrap();
     let tabs = panel["tabs"].as_array().unwrap();
     assert_eq!(tabs.len(), 1);
-    assert_eq!(tabs[0]["plugin"], "terminal");
+    assert_eq!(tabs[0]["plugin"], "overlay");
     assert_eq!(tabs[0]["id"], "models");
     assert_eq!(
         tabs[0]["sections"][0]["actions"][0]["args"],
-        serde_json::json!(["terminal", "show"])
+        serde_json::json!(["overlay", "show"])
     );
     runtime.stop().unwrap();
     assert!(runtime.dispatch_command(&argv(&["panel-tabs"])).is_err());
@@ -126,10 +126,10 @@ fn help_lists_p1_commands() {
         "outputs",
         "output [NAME]",
     ] {
-        assert!(help.contains(&format!("terminal {command}")), "{help}");
+        assert!(help.contains(&format!("overlay {command}")), "{help}");
     }
     assert_eq!(
-        runtime.dispatch_command(&argv(&["terminal", "unknown"])),
+        runtime.dispatch_command(&argv(&["overlay", "unknown"])),
         Err("unknown_command".into()),
     );
     runtime.stop().unwrap();
@@ -153,7 +153,7 @@ fn catalog_returns_sorted_paths_through_runtime_dispatch() {
 
     let mut runtime = runtime();
     let result = runtime
-        .dispatch_command(&argv(&["terminal", "catalog", temp.0.to_str().unwrap()]))
+        .dispatch_command(&argv(&["overlay", "catalog", temp.0.to_str().unwrap()]))
         .unwrap();
     let actual: Value = serde_json::from_str(&result).unwrap();
     let canonical = fs::canonicalize(&temp.0).unwrap();
@@ -174,7 +174,7 @@ fn missing_overlay_capability_reports_unavailable() {
     let mut runtime = runtime();
     for command in ["status", "motions", "expressions"] {
         let result = runtime
-            .dispatch_command(&argv(&["terminal", command]))
+            .dispatch_command(&argv(&["overlay", command]))
             .unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
         assert_eq!(result["snapshot"]["state"], "unavailable");
@@ -185,11 +185,11 @@ fn missing_overlay_capability_reports_unavailable() {
         assert!(result.get("accepted_operation_id").is_none());
     }
     for command in [
-        &["terminal", "show"][..],
-        &["terminal", "hide"],
-        &["terminal", "load", "model.model3.json"],
-        &["terminal", "motion", "Idle", "0"],
-        &["terminal", "expression", "smile"],
+        &["overlay", "show"][..],
+        &["overlay", "hide"],
+        &["overlay", "load", "model.model3.json"],
+        &["overlay", "motion", "Idle", "0"],
+        &["overlay", "expression", "smile"],
     ] {
         assert_eq!(
             runtime.dispatch_command(&argv(command)),
@@ -252,12 +252,12 @@ fn only_native_mode_requests_overlay_through_host() {
         UNAVAILABLE
     };
     let snapshot = runtime
-        .dispatch_command(&argv(&["terminal", "status"]))
+        .dispatch_command(&argv(&["overlay", "status"]))
         .unwrap();
     let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
     assert_eq!(snapshot["snapshot"]["error"], error);
     assert_eq!(
-        runtime.dispatch_command(&argv(&["terminal", "show"])),
+        runtime.dispatch_command(&argv(&["overlay", "show"])),
         Err(error.into())
     );
     assert_eq!(os.0.get(), u32::from(native));

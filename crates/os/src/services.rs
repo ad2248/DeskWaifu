@@ -15,7 +15,7 @@ impl PlatformServices {
 }
 
 impl OsServices for PlatformServices {
-    #[cfg(all(target_os = "linux", feature = "terminal-native"))]
+    #[cfg(all(target_os = "linux", feature = "overlay-native"))]
     fn open_overlay(
         &self,
         settings: deskwaifu_sdk::desktop::OverlaySettings,

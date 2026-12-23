@@ -31,7 +31,7 @@ class PluginDeploymentTest(unittest.TestCase):
             cargo.chmod(0o755)
             env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
             env.pop("CARGO_TARGET_DIR", None)
-            plugins = [f"libdeskwaifu_{name}.so" for name in ("test_plugin", "voice_input", "terminal")]
+            plugins = [f"libdeskwaifu_{name}.so" for name in ("test_plugin", "voice_input", "overlay")]
             for args, target, profile in (([], root / "target", "debug"),
                                           (["--release"], Path("../custom target"), "release")):
                 with self.subTest(profile=profile):
@@ -63,7 +63,7 @@ class PluginDeploymentTest(unittest.TestCase):
             (profile / "deskwaifud").write_text("host")
             (profile / "deskwaifucli").write_text("cli")
             (profile / "deskwaifu").write_text("panel")
-            for name in ("test_plugin", "voice_input", "terminal"):
+            for name in ("test_plugin", "voice_input", "overlay"):
                 (profile / f"libdeskwaifu_{name}.so").write_text("plugin")
             with tarfile.open(root / "deskwaifu.tar.gz", "w:gz") as archive:
                 archive.add(ROOT / "Cargo.toml", arcname="deskwaifu/Cargo.toml")
@@ -83,7 +83,7 @@ class PluginDeploymentTest(unittest.TestCase):
             self.assertFalse(panel.is_symlink())
             self.assertEqual(panel.read_text(), "panel")
             self.assertTrue(os.access(panel, os.X_OK))
-            for name in ("test_plugin", "voice_input", "terminal"):
+            for name in ("test_plugin", "voice_input", "overlay"):
                 self.assertEqual((launcher.resolve().parent / f"plugins/libdeskwaifu_{name}.so").read_text(),
                                  "plugin")
 

@@ -20,14 +20,14 @@ MAIN_OPTDEPENDS = ("pipewire: microphone capture daemon", "wireplumber: default 
 PACKAGE_NAMES = ("deskwaifu-bin",)
 TEST_PLUGINS = ("libdeskwaifu_test_plugin.so",)
 VOICE_PLUGINS = (*TEST_PLUGINS, "libdeskwaifu_voice_input.so")
-TERMINAL_PLUGINS = (*VOICE_PLUGINS, "libdeskwaifu_terminal.so")
+TERMINAL_PLUGINS = (*VOICE_PLUGINS, "libdeskwaifu_overlay.so")
 PLUGINS_BY_PAYLOAD = {
     "rust-v1": TEST_PLUGINS,
     "rust-v2": VOICE_PLUGINS,
     "rust-v4": TERMINAL_PLUGINS,
     "rust-v5": TERMINAL_PLUGINS,
 }
-PANEL_BINARIES = {"rust-v4": "deskwaifu-terminal-panel", "rust-v5": "deskwaifu"}
+PANEL_BINARIES = {"rust-v4": "deskwaifu-overlay-panel", "rust-v5": "deskwaifu"}
 
 
 def host_binary(payload):
@@ -57,7 +57,7 @@ def select_payload(manifest, cargo_lock=None):
         if "apps/deskwaifu" not in members:
             raise ValueError("Selected source lacks the DeskWaifu panel")
         payload = "rust-v5"
-    elif "apps/terminal-panel" in members:
+    elif "apps/overlay-panel" in members:
         payload = "rust-v4"
     else:
         return "rust-v2" if "plugins/voice-input" in members else "rust-v1"

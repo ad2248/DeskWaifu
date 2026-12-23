@@ -11,7 +11,7 @@ cargo build --workspace --locked
 ./target/debug/deskwaifu
 ```
 
-启动 `deskwaifud` 后，面板默认通过 `/tmp/deskwaifu.socket` 连接宿主。可以用 `DESKWAIFU_PANEL_SOCKET` 指定测试 socket。目录输入留空采用终端插件的默认目录。编辑目录时保留文本框的输入行为。在模型页且焦点不在目录编辑器时，Tab 和 Shift+Tab 分别切换到下一个和上一个模型。关闭窗口会退出面板进程。
+启动 `deskwaifud` 后，面板默认通过 `/tmp/deskwaifu.socket` 连接宿主。可以用 `DESKWAIFU_PANEL_SOCKET` 指定测试 socket。目录输入留空采用overlay 插件的默认目录。编辑目录时保留文本框的输入行为。在模型页且焦点不在目录编辑器时，Tab 和 Shift+Tab 分别切换到下一个和上一个模型。关闭窗口会退出面板进程。
 
 插件查询页可以返回 `bindings: [{"key":"ctrl-alt-k","args":["plugin","command"]}]`。面板连接后在后台用默认参数查询其他标签页，所以不必先打开快捷键所属页。绑定使用小写 GPUI 键名，支持字母、数字、`f1`–`f24`、`space`、`enter`、`escape`、`backspace`、`delete`、`insert`、`home`、`end`、`pageup`、`pagedown` 和方向键。修饰键顺序为 `ctrl-alt-shift-super`，仅写实际需要的修饰键。`tab` 保留给现有切换操作。快捷键在面板有键盘焦点且不在编辑时响应，每次按下只执行一次。参数必须以声明绑定的插件名及其命令开头。多个不同命令声明同一组合键时，该组合键停用，按钮仍可用。
 
